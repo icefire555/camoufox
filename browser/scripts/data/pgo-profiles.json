@@ -1,26 +1,26 @@
 {
-  "firefox": "159.0",
-  "commit": "9a2dc53c369c7ae5172018b35988e1d2ffeff402",
+  "firefox": "161.0",
+  "commit": "9c70d5d48c866afc2e581d6b7ff6de98a1371d99",
   "profiles": {
     "linux64": {
-      "task": "UKqb36XTQgO0jyxyO2zhcg",
-      "sha256": "900cf7ba54d9ddd2c6489b5239315ef3bb7314932cc2b4a17de34e94bf173911"
+      "task": "U6uPqU2IT0-NLTh2W2O5dA",
+      "sha256": "60a53e3fed8065a4fff1a5a3fd44293824265719586cf02e305db9c903efe3aa"
     },
     "macosx64": {
-      "task": "YWfWGIsbQZiXhJLFxKPn3A",
-      "sha256": "1fbf07b599126a2d923eda1283a04633f484fd227839a7cca6a466d2abb9c828"
+      "task": "Q-zKhrXPQvm8ODjFNEBK-A",
+      "sha256": "931a3bb11098eef8bdfb8043fa7f8047b715731eef02a214e548f84fba68213d"
     },
     "macosx64-aarch64": {
-      "task": "fIfJ_P7HRXSXr4dLaZf1qQ",
-      "sha256": "429e07b3162d25948d4909c59a18d0e9d1ece0561cba3080f99d9c6c91efef2f"
+      "task": "SdkENlAwQ5eEfaEmuuPsAg",
+      "sha256": "79ea49ab070a3f6f06ddb5a9fed97ede910d068dd17cc98d5494fc9bc383eca7"
     },
     "win32": {
-      "task": "Aa1t3_UQTTyB7Y1J9hwOTw",
-      "sha256": "64a800342e93f13af3fa8b4c7d0e3c31f7465e2a5fdadd8d19d8a8ec0313413f"
+      "task": "ZEGzUIozRuGhDMXyDujr4w",
+      "sha256": "70ebd01d9c5e60e02f65278ac6a02f4f3d1181e1a15fa7b41609d2fa30456e8f"
     },
     "win64": {
-      "task": "aZ7AQSw9T6KPef0zvOv9EQ",
-      "sha256": "ea01a667e9b249ac1bfd436520762207a8b8c4db9ecf75ccec24c6d42b4eaf25"
+      "task": "fklBftwjTSmd7PRwyBsZVg",
+      "sha256": "abdd91f58298c500227fe537b3a5b074a162f04eb7b7ecd2421c9149c3bc7435"
     }
   }
 }

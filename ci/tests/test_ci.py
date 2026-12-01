@@ -2913,6 +2913,60 @@ def test_packaged_font_names_are_ascii(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+def test_repackaging_replaces_equal_size_binaries_with_normalized_timestamps(tmp_path, monkeypatch):
+    import os
+    import shlex
+    import time
+    import zipfile
+
+    package = _package_module()
+    monkeypatch.chdir(tmp_path)
+    groups = tmp_path / "bundle" / "fonts" / "groups.json"
+    groups.parent.mkdir(parents=True)
+    groups.write_text('{"readBy": {}}')
+    date = (2020, 1, 1, 0, 0, 0)
+    for name, payload in (("in.zip", b"NEW-CODE"), ("out.zip", b"OLD-CODE")):
+        with zipfile.ZipFile(tmp_path / name, "w") as archive:
+            entry = zipfile.ZipInfo("camoufox.exe", date)
+            entry.create_system = 0
+            archive.writestr(entry, payload)
+
+    def fake_run(cmd, exit_on_fail=True):
+        args = shlex.split(cmd)
+        if args[:2] == ["7z", "x"]:
+            staged = pathlib.Path(args[3][2:])
+            with zipfile.ZipFile(args[2]) as archive:
+                archive.extractall(staged)
+            stamp = time.mktime((*date, 0, 0, -1))
+            os.utime(staged / "camoufox.exe", (stamp, stamp))
+        elif args[:2] == ["7z", "u"]:
+            target = pathlib.Path(args[2])
+            staged = pathlib.Path(args[3].removesuffix("/*"))
+            files = [p for p in staged.rglob("*") if p.is_file()]
+            if target.exists():
+                with zipfile.ZipFile(target) as archive:
+                    unchanged = all(
+                        archive.getinfo(str(p.relative_to(staged))).file_size == p.stat().st_size
+                        and archive.getinfo(str(p.relative_to(staged))).date_time
+                        == zipfile.ZipInfo.from_file(p).date_time
+                        for p in files
+                    )
+                if unchanged:
+                    return
+            with zipfile.ZipFile(target, "w") as archive:
+                for path in files:
+                    archive.write(path, path.relative_to(staged))
+        else:
+            assert pathlib.Path(args[1]).name == "fetch-ubo.py"
+
+    monkeypatch.setattr(package, "run", fake_run)
+    monkeypatch.setattr(package, "inject_locales", lambda *args: None)
+    package.add_includes_to_package("in.zip", [], [], "out.zip", "windows", "161.0", "")
+
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        assert archive.read("camoufox.exe") == b"NEW-CODE"
+
+
 # build-or-fetch: the published release is used only when it matches the tree
 # ---------------------------------------------------------------------------
 

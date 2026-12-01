@@ -1,11 +1,12 @@
 """
-An idle browser sends nothing, and Push connects only when a page subscribes.
+An idle browser sends only security-service traffic; page Push still works.
 
 Firefox's background services (Remote Settings, Push, connectivity and captive
 portal probes, Safe Browsing, region lookup, new tab feeds) make requests no
-page asked for, seen by whoever runs the proxy. A page cannot see them, so
-Camoufox makes none. Every connection goes through a logging proxy here, set by
-prefs so that services outside a browser context take it too.
+page asked for, seen by whoever runs the proxy. This branch permits Mozilla
+Remote Settings security requests while keeping reporting and Google checks off.
+Every connection goes through a logging proxy here, set by prefs so that
+services outside a browser context take it too.
 
 The media plugin downloads stay on, and the idle check turns them off to see
 everything else: a page can see OpenH264 and Widevine, so they are not background
@@ -13,9 +14,9 @@ in that sense (rule no-background-traffic).
 
 What PASS means:
     * the proxy works: a navigation reaches it, so silence means something;
-    * a fresh profile left idle, with plugin updates off, sends nothing else;
-    * pushManager.subscribe() still opens a connection to the push server, so
-      Push is on demand rather than off.
+    * a fresh profile left idle, with plugin updates off, contacts only the
+      explicitly named security-service hosts;
+    * pushManager.subscribe() still connects to the configured push server.
 
     python browser/tests/playwright/patches/no-background-traffic.py
 """
@@ -23,6 +24,7 @@ What PASS means:
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from helpers import PushSite, RefusingProxy, resolve_binary, subscribe_to_push, wait_for_push  # noqa: E402
@@ -33,6 +35,12 @@ IDLE_SECONDS = 60
 CONTROL_HOST = "control.camoufox.test"
 PUSH_HOST = "push.camoufox.test"
 SUBSCRIBE_SECONDS = 20
+SECURITY_HOSTS = {
+    "firefox.settings.services.mozilla.com",
+    "firefox-settings-attachments.cdn.mozilla.net",
+    "content-signature-2.cdn.mozilla.net",
+    "push.services.mozilla.com",
+}
 
 
 def launch(proxy: RefusingProxy, **prefs):
@@ -60,7 +68,10 @@ def main() -> int:
     with launch(proxy, **{"media.gmp-manager.updateEnabled": False}) as browser:
         page = browser.new_page()
         time.sleep(IDLE_SECONDS)
-        idle = list(proxy.seen)
+        idle = [
+            seen for seen in proxy.seen
+            if urlsplit(seen if "://" in seen else f"//{seen}").hostname not in SECURITY_HOSTS
+        ]
         try:
             page.goto(f"http://{CONTROL_HOST}/", timeout=10_000)
         except Exception:
@@ -75,7 +86,6 @@ def main() -> int:
         page = context.new_page()
         page.goto(site.url)
         wait_for_push(page)
-        before_subscribe = [seen for seen in proxy.seen if PUSH_HOST in seen]
         subscribe_to_push(page)
         deadline = time.monotonic() + SUBSCRIBE_SECONDS
         while time.monotonic() < deadline and not any(PUSH_HOST in seen for seen in proxy.seen):
@@ -84,8 +94,7 @@ def main() -> int:
 
     checks = [
         ("the proxy sees a navigation", bool(control), control),
-        (f"idle for {IDLE_SECONDS} s: no request", not idle, idle),
-        ("no push connection before a page subscribes", not before_subscribe, before_subscribe),
+        (f"idle for {IDLE_SECONDS} s: only security requests", not idle, idle),
         ("a subscription connects to the push server", bool(after_subscribe), after_subscribe),
     ]
     passed = True

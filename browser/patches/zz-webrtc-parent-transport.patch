@@ -1,0 +1,167 @@
+diff --git a/dom/media/webrtc/transport/nr_socket_prsock.cpp b/dom/media/webrtc/transport/nr_socket_prsock.cpp
+index 8e62d2c..893e216 100755
+--- a/dom/media/webrtc/transport/nr_socket_prsock.cpp
++++ b/dom/media/webrtc/transport/nr_socket_prsock.cpp
+@@ -1841,15 +1841,15 @@ int NrSocketBase::CreateSocket(
+       nr_transport_addr_fmt_addr_string(&bindAddr);
+     }
+ 
+-    // create IPC bridge for content process
+-    if (XRE_IsParentProcess()) {
+-      // TODO: Make NrTcpSocket work on the parent process
++    if (addr->protocol == IPPROTO_TCP && config && config->GetForceProxy()) {
++      *sock = new NrTcpSocket(config);
++    } else if (hostOnly) {
++      *sock = new NrUdpRelaySocket(config);
++    } else if (XRE_IsParentProcess()) {
+       *sock = new NrSocket();
+     } else {
+       if (addr->protocol == IPPROTO_TCP) {
+         *sock = new NrTcpSocket(config);
+-      } else if (hostOnly) {
+-        *sock = new NrUdpRelaySocket(config);
+       } else {
+         *sock = new NrUdpSocketIpc();
+       }
+diff --git a/dom/media/webrtc/transport/nr_socket_prsock.h b/dom/media/webrtc/transport/nr_socket_prsock.h
+old mode 100644
+new mode 100755
+index c1a6abd..c231f27
+--- a/dom/media/webrtc/transport/nr_socket_prsock.h
++++ b/dom/media/webrtc/transport/nr_socket_prsock.h
+@@ -206,7 +206,7 @@ class NrSocket : public NrSocketBase, public nsASocketHandler {
+ };
+ 
+ #if defined(MOZILLA_INTERNAL_API)
+-// Camoufox: an ICE UDP socket behind a proxy, in the socket process. Every
++// Camoufox: an ICE UDP socket behind a proxy, in the transport process. Every
+ // datagram that would leave this host goes through a UDP ASSOCIATE relay on
+ // the context's SOCKS5 proxy, or nowhere: the local network is no exception,
+ // as a machine at the proxy's exit has none of this one's. Until the relay is
+diff --git a/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.cpp b/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.cpp
+old mode 100644
+new mode 100755
+index 02484a5..5a14e15
+--- a/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.cpp
++++ b/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.cpp
+@@ -4,11 +4,16 @@
+ 
+ #include "WebrtcTCPSocketWrapper.h"
+ 
++#include <limits>
++
++#include "ipc/WebrtcTCPSocket.h"
++#include "mozilla/IceServerParser.h"
+ #include "mozilla/net/WebrtcTCPSocketChild.h"
+ #include "nr_socket_proxy_config.h"
+ #include "nsNetCID.h"
+ #include "nsProxyRelease.h"
+ #include "nsServiceManagerUtils.h"
++#include "nsXULAppAPI.h"
+ 
+ namespace mozilla::net {
+ 
+@@ -18,6 +23,7 @@ WebrtcTCPSocketWrapper::WebrtcTCPSocketWrapper(
+     WebrtcTCPSocketCallback* aCallbacks)
+     : mProxyCallbacks(aCallbacks),
+       mWebrtcTCPSocket(nullptr),
++      mParentSocket(nullptr),
+       mMainThread(nullptr),
+       mSocketThread(nullptr) {
+   mMainThread = GetMainThreadSerialEventTarget();
+@@ -28,6 +34,7 @@ WebrtcTCPSocketWrapper::WebrtcTCPSocketWrapper(
+ 
+ WebrtcTCPSocketWrapper::~WebrtcTCPSocketWrapper() {
+   MOZ_ASSERT(!mWebrtcTCPSocket, "webrtc TCP socket non-null");
++  MOZ_ASSERT(!mParentSocket, "parent webrtc TCP socket non-null");
+ 
+   // If we're never opened then we never get an OnClose from our parent process.
+   // We need to release our callbacks here safely.
+@@ -50,7 +57,24 @@ void WebrtcTCPSocketWrapper::AsyncOpen(
+     return;
+   }
+ 
+-  MOZ_ASSERT(!mWebrtcTCPSocket, "wrapper already open");
++  MOZ_ASSERT(!mWebrtcTCPSocket && !mParentSocket, "wrapper already open");
++  if (XRE_IsParentProcess()) {
++    // Preserve the parent actor's port restrictions and indistinguishable timeout.
++    if (NS_WARN_IF(aPort < 0 ||
++                   aPort > std::numeric_limits<uint16_t>::max() ||
++                   !IsWebrtcPortAllowed(static_cast<uint16_t>(aPort)))) {
++      return;
++    }
++    Maybe<WebrtcProxyConfig> proxyConfig;
++    mParentSocket = MakeRefPtr<WebrtcTCPSocket>(this);
++    if (aConfig) {
++      proxyConfig = Some(aConfig->GetConfig());
++      mParentSocket->SetTabId(proxyConfig->tabId());
++    }
++    mParentSocket->Open(aHost, aPort, aLocalAddress, aLocalPort, aUseTls,
++                        proxyConfig);
++    return;
++  }
+   mWebrtcTCPSocket = new WebrtcTCPSocketChild(this);
+   mWebrtcTCPSocket->AsyncOpen(aHost, aPort, aLocalAddress, aLocalPort, aUseTls,
+                               aConfig);
+@@ -65,6 +89,10 @@ void WebrtcTCPSocketWrapper::SendWrite(nsTArray<uint8_t>&& aReadData) {
+     return;
+   }
+ 
++  if (mParentSocket) {
++    mParentSocket->Write(std::move(aReadData));
++    return;
++  }
+   MOZ_ASSERT(mWebrtcTCPSocket, "webrtc TCP socket should be non-null");
+   mWebrtcTCPSocket->SendWrite(aReadData);
+ }
+@@ -78,6 +106,10 @@ void WebrtcTCPSocketWrapper::Close() {
+   }
+ 
+   // We're only open if we have a channel. Also Close() should be idempotent.
++  if (mParentSocket) {
++    RefPtr<WebrtcTCPSocket> socket = mParentSocket.forget();
++    socket->Close();
++  }
+   if (mWebrtcTCPSocket) {
+     RefPtr<WebrtcTCPSocketChild> child = mWebrtcTCPSocket;
+     mWebrtcTCPSocket = nullptr;
+@@ -88,6 +120,7 @@ void WebrtcTCPSocketWrapper::Close() {
+ void WebrtcTCPSocketWrapper::OnClose(nsresult aReason) {
+   MOZ_ASSERT(NS_IsMainThread(), "not on main thread");
+   MOZ_ASSERT(mProxyCallbacks, "webrtc TCP callbacks should be non-null");
++  mParentSocket = nullptr;
+ 
+   MOZ_ALWAYS_SUCCEEDS(mSocketThread->Dispatch(NewRunnableMethod<nsresult>(
+       "WebrtcTCPSocketWrapper::OnClose", mProxyCallbacks,
+diff --git a/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.h b/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.h
+old mode 100644
+new mode 100755
+index bb87a7b..c970895
+--- a/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.h
++++ b/dom/media/webrtc/transport/WebrtcTCPSocketWrapper.h
+@@ -20,6 +20,7 @@ class NrSocketProxyConfig;
+ namespace net {
+ 
+ class WebrtcTCPSocketChild;
++class WebrtcTCPSocket;
+ 
+ /**
+  * WebrtcTCPSocketWrapper is a protector class for mtransport and IPDL.
+@@ -27,8 +28,7 @@ class WebrtcTCPSocketChild;
+  * typedefs. Also it helps users by dispatching calls to the appropriate thread
+  * based on mtransport's and IPDL's threading requirements.
+  *
+- * WebrtcTCPSocketWrapper is only used in the child process.
+- * WebrtcTCPSocketWrapper does not dispatch for the parent process.
++ * The parent process uses a local channel; content processes use IPDL.
+  * WebrtcTCPSocketCallback calls are dispatched to the STS thread.
+  * IPDL calls are dispatched to the main thread.
+  */
+@@ -53,6 +53,7 @@ class WebrtcTCPSocketWrapper : public WebrtcTCPSocketCallback {
+  protected:
+   RefPtr<WebrtcTCPSocketCallback> mProxyCallbacks;
+   RefPtr<WebrtcTCPSocketChild> mWebrtcTCPSocket;
++  RefPtr<WebrtcTCPSocket> mParentSocket;
+ 
+   nsCOMPtr<nsIEventTarget> mMainThread;
+   nsCOMPtr<nsIEventTarget> mSocketThread;

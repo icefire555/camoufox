@@ -71,6 +71,24 @@ def test_a_plain_alias_counts_too(tmp_path):
     assert mozilla_rust_version(_tree(tmp_path, text)) == "1.90.0"
 
 
+def test_firefox_161_default_alias_lists(tmp_path):
+    text = RUST_YML.replace(
+        "default: linux64-rust\n",
+        "default:\n                    - linux64-rust\n                    - linux64-rust-base\n",
+    )
+    text += """
+linux64-rust-nightly:
+    run:
+        arguments: ['--channel', 'nightly']
+        toolchain-alias:
+            by-project:
+                toolchains:
+                    - linux64-rust
+                default: linux64-rust-nightly
+"""
+    assert mozilla_rust_version(_tree(tmp_path, text)) == "1.95.0"
+
+
 @pytest.mark.parametrize("text", [
     RUST_YML.replace("default: linux64-rust\n", "default: linux64-rust-next\n"),
     RUST_YML.replace("toolchain-alias: linux64-rust-base", "toolchain-alias: linux64-rust"),

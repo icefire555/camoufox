@@ -76,8 +76,10 @@ def main() -> int:
                 })["value"]
             finally:
                 if client:
+                    client.call("Marionette:Quit", {"flags": ["eForceQuit"]})
                     client.close()
-                proc.terminate()
+                else:
+                    proc.terminate()
                 try:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:

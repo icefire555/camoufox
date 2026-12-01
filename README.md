@@ -20,6 +20,55 @@
 > [!NOTE]
 > **All of the latest documentation is available at [camoufox.com](https://camoufox.com).**
 
+## Local security build
+
+This branch targets Firefox **161.0**, enables Mozilla blocked-URI checks,
+and permits live Remote Settings security updates.
+Mozilla telemetry remains disabled. The paired local camoucore branch removes
+Camoufox's anti-bot telemetry integration rather than merely opting out.
+Security-list updates intentionally contact Mozilla; this is not a zero-network
+browser. **Google Safe Browsing phishing, malware and download checks are off.**
+Firefox disables Google's threat updates without a build-time Google Safe
+Browsing API key, so this keyless build does not claim that protection.
+Both Firefox version fields stay `161.0`; the Camoufox beta label is package-only
+because Mozilla also uses the display version to select protection lists.
+
+Keep the `camoufox` and `camoucore` checkouts as siblings. From their parent
+directory, install both local Python sources together:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .\camoucore\python .\camoufox
+```
+
+The wrapper requires the unpublished local driver version `0.6.3b161`
+(`0.6.3-beta.161` on npm), so it cannot silently use the ordinary upstream
+`0.6.3` launcher. For npm, install, build and pack the local sources:
+
+```powershell
+npx --yes pnpm@10.33.4 --dir .\camoucore install --frozen-lockfile --ignore-scripts
+npx --yes pnpm@10.33.4 --dir .\camoucore\typescript build
+npm install --install-links --ignore-scripts .\camoucore\typescript .\camoufox\npm playwright-core@1.62.0
+```
+
+Do not publish these packages as upstream releases.
+
+Build the browser on Linux using the instructions below. Extract the resulting
+Windows package and set `CAMOUFOX_EXECUTABLE_PATH` to its `camoufox.exe`, or pass
+`executable_path` explicitly. **Do not use `camoufox fetch` for this build**:
+it downloads published upstream binaries, not this branch's browser.
+Mozilla's binary updater remains disabled because it cannot update a patched
+Camoufox build; future Firefox security updates still require rebuilding.
+
+The Windows x86_64 package passed 1,048 browser checks across eight profiles,
+46 proxied-WebRTC checks (including alternate-endpoint hostname consent,
+same-host connections and SOCKS5 TURN-over-TCP), offline protection-list and
+certificate-revocation checks, version checks, and the idle-traffic guard.
+The proxy security fixes also passed an independent source re-review.
+This is not exhaustive security assurance: a forged-renderer IPC harness was
+not executed, and the physical-LAN guard needs a reachable off-host endpoint,
+which the Windows Docker Desktop test environment did not provide.
+
 ---
 
 # Sponsors

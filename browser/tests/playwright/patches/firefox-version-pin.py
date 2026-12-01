@@ -87,9 +87,8 @@ def main() -> int:
 
     for where, version in build_versions(binary).items():
         print(f"  {where}: {version}")
-        # application.ini carries Camoufox's release too (156.0.1-beta.32), and
-        # a paired release can be a later one than upstream.sh's floor.
-        if version.split("-", 1)[0] != pinned:
+        # A fork suffix here changes Mozilla's version-gated protection lists.
+        if version != pinned:
             failures.append(f"{where} is {version}, but upstream.sh pins Firefox {pinned}")
 
     for where, ua in asyncio.run(identities()).items():

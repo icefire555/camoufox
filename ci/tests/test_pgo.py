@@ -13,6 +13,7 @@ from ci._util import BROWSER_ROOT, read_upstream_sh
 
 sys.path.insert(0, str(BROWSER_ROOT / "scripts"))
 import pgo  # noqa: E402
+import remote_settings  # noqa: E402
 
 
 def test_the_shipped_pin_covers_every_target_for_this_firefox():
@@ -81,3 +82,38 @@ def test_a_pin_for_another_firefox_is_refused(served):
 def test_the_shipped_remote_settings_are_for_this_firefox():
     pin = json.loads((BROWSER_ROOT / "scripts" / "data" / "remote-settings.json").read_text())
     assert pin["firefox"] == read_upstream_sh()["version"]
+
+
+def test_remote_settings_keeps_signed_records_but_only_bundles_relevant_attachments(tmp_path, monkeypatch):
+    collection = "tracking-protection-lists"
+    payload = b"test attachment"
+    attachment = {"hash": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+    records = [
+        {"id": "current", "filter_expression": 'env.version|versionCompare("161.0a1") >= 0',
+         "attachment": {**attachment, "location": "current.bin"}},
+        {"id": "future", "filter_expression": 'env.version|versionCompare("162.0a1") >= 0',
+         "attachment": {**attachment, "location": "future.bin"}},
+    ]
+    metadata = {"signatures": [{"mode": "p384ecdsa", "signature": "test-signature",
+                                "x5u": "https://signatures.example/chain.pem"}]}
+    base = remote_settings.SERVER
+    responses = {
+        f"{base}/": json.dumps({"capabilities": {"attachments": {"base_url": "https://attachments.example/"}}}).encode(),
+        f"{base}/buckets/main/collections/{collection}/changeset?_expected=0":
+            json.dumps({"changes": records, "timestamp": 123, "metadata": metadata}).encode(),
+        "https://attachments.example/current.bin": payload,
+    }
+    dumps = tmp_path / "dumps"
+    monkeypatch.setattr(remote_settings, "DUMPS", str(dumps))
+    monkeypatch.setattr(remote_settings, "PIN", str(tmp_path / "pin.json"))
+    monkeypatch.setattr(remote_settings, "COLLECTIONS", (collection,))
+    monkeypatch.setattr(remote_settings, "firefox_version", lambda: "161.0")
+    monkeypatch.setattr(remote_settings, "fetch", responses.__getitem__)
+
+    remote_settings.pin()
+
+    snapshot = json.loads((dumps / f"{collection}.json").read_text())
+    assert snapshot["data"] == records
+    assert snapshot["metadata"] == metadata
+    assert (dumps / collection / "current").read_bytes() == payload
+    assert not (dumps / collection / "future").exists()

@@ -1,5 +1,5 @@
 diff --git a/gfx/thebes/CoreTextFontList.cpp b/gfx/thebes/CoreTextFontList.cpp
-index b6696c70c4..57ce1586db 100644
+index a4ec9ca..df721db 100644
 --- a/gfx/thebes/CoreTextFontList.cpp
 +++ b/gfx/thebes/CoreTextFontList.cpp
 @@ -6,6 +6,7 @@
@@ -100,7 +100,7 @@ index b6696c70c4..57ce1586db 100644
  
  static void ReleaseFontData(void* aInfo, const void* aData, size_t aSize) {
 diff --git a/gfx/thebes/gfxDWriteFontList.cpp b/gfx/thebes/gfxDWriteFontList.cpp
-index a804e7154b..ec81e42dc7 100644
+index 33631e7..8d41bb3 100644
 --- a/gfx/thebes/gfxDWriteFontList.cpp
 +++ b/gfx/thebes/gfxDWriteFontList.cpp
 @@ -5,6 +5,7 @@
@@ -111,7 +111,7 @@ index a804e7154b..ec81e42dc7 100644
  #include "SharedFontList-impl.h"
  #include "gfxDWriteCommon.h"
  #include "gfxDWriteFonts.h"
-@@ -1675,6 +1676,8 @@ void gfxDWriteFontList::InitSharedFontListForPlatform() {
+@@ -1671,6 +1672,8 @@ void gfxDWriteFontList::InitSharedFontListForPlatform() {
    // We activate bundled fonts if the pref is > 0 (on) or < 0 (auto), only an
    // explicit value of 0 (off) will disable them.
    TimeStamp start1 = TimeStamp::Now();
@@ -120,7 +120,7 @@ index a804e7154b..ec81e42dc7 100644
    if (StaticPrefs::gfx_bundled_fonts_activate_AtStartup() != 0) {
      RefPtr<IDWriteFactory> factory = Factory::EnsureDWriteFactory();
      mBundledFonts = CreateBundledFontsCollection(factory);
-@@ -2647,22 +2650,48 @@ class BundledFontFileEnumerator : public IDWriteFontFileEnumerator {
+@@ -2643,22 +2646,48 @@ class BundledFontFileEnumerator : public IDWriteFontFileEnumerator {
    nsCOMPtr<nsIFile> mFontDir;
    nsCOMPtr<nsIDirectoryEnumerator> mEntries;
    nsCOMPtr<nsISupports> mCurrent;
@@ -176,10 +176,10 @@ index a804e7154b..ec81e42dc7 100644
    }
    *aHasCurrentFile = hasMore;
 diff --git a/gfx/thebes/gfxFcPlatformFontList.cpp b/gfx/thebes/gfxFcPlatformFontList.cpp
-index 4b4d7b7382..cf4fa5077f 100644
+index da67f00..25bf27a 100644
 --- a/gfx/thebes/gfxFcPlatformFontList.cpp
 +++ b/gfx/thebes/gfxFcPlatformFontList.cpp
-@@ -37,10 +37,12 @@
+@@ -33,10 +33,12 @@
  #include "StandardFonts-linux.inc"
  #undef StandardFonts
  #include <cairo-ft.h>
@@ -192,7 +192,7 @@ index 4b4d7b7382..cf4fa5077f 100644
  #include <unistd.h>
  
  #include "mozilla/intl/Locale.h"
-@@ -3139,9 +3141,31 @@ void gfxFcPlatformFontList::ActivateBundledFonts() {
+@@ -3109,9 +3111,31 @@ void gfxFcPlatformFontList::ActivateBundledFonts() {
        return;
      }
    }
@@ -227,7 +227,7 @@ index 4b4d7b7382..cf4fa5077f 100644
  #endif
  
 diff --git a/gfx/thebes/gfxPlatformFontList.cpp b/gfx/thebes/gfxPlatformFontList.cpp
-index 849b3af462..164c33448d 100644
+index 83427e6..bd8e2d1 100644
 --- a/gfx/thebes/gfxPlatformFontList.cpp
 +++ b/gfx/thebes/gfxPlatformFontList.cpp
 @@ -6,6 +6,7 @@
@@ -238,7 +238,7 @@ index 849b3af462..164c33448d 100644
  #include "SharedFontList-impl.h"
  #include "base/eintr_wrapper.h"
  #include "gfxScriptItemizer.h"
-@@ -897,6 +898,29 @@ void gfxPlatformFontList::GenerateFontListKey(nsACString& aKeyName) {
+@@ -906,6 +907,29 @@ void gfxPlatformFontList::GenerateFontListKey(nsACString& aKeyName) {
    ToLowerCase(aKeyName);
  }
  
@@ -268,7 +268,7 @@ index 849b3af462..164c33448d 100644
  // Used if a stylo thread wants to trigger InitOtherFamilyNames in the main
  // process: we can't do IPC from the stylo thread so we post this to the main
  // thread instead.
-@@ -1425,6 +1449,17 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1434,6 +1458,17 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      uint32_t aNextCh, Script aRunScript, FontPresentation aPresentation,
      const gfxFontStyle* aMatchStyle, uint32_t& aCmapCount,
      FontFamily& aMatchedFamily) {
@@ -286,7 +286,7 @@ index 849b3af462..164c33448d 100644
    bool useCmaps = IsFontFamilyWhitelistActive() ||
                    gfxPlatform::GetPlatform()->UseCmapsDuringSystemFallback();
    FontVisibility level = aFontVisibilityProvider
-@@ -1434,7 +1469,22 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1443,7 +1478,22 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
      // Allow platform-specific fallback code to try and find a usable font
      gfxFontEntry* fe = PlatformGlobalFontFallback(
          aFontVisibilityProvider, aCh, aRunScript, aMatchStyle, aMatchedFamily);
@@ -310,7 +310,7 @@ index 849b3af462..164c33448d 100644
        if (aMatchedFamily.mShared) {
          if (IsVisibleToCSS(*aMatchedFamily.mShared, level)) {
            RefPtr<gfxFont> font = fe->FindOrMakeFont(aMatchStyle);
-@@ -1475,6 +1525,11 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1484,6 +1534,11 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
          if (!IsVisibleToCSS(family, level)) {
            continue;
          }
@@ -322,7 +322,7 @@ index 849b3af462..164c33448d 100644
          if (!family.IsFullyInitialized() &&
              StaticPrefs::gfx_font_rendering_fallback_async() &&
              !XRE_IsParentProcess()) {
-@@ -1501,6 +1556,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
+@@ -1510,6 +1565,13 @@ already_AddRefed<gfxFont> gfxPlatformFontList::GlobalFontFallback(
        if (!IsVisibleToCSS(*family, level)) {
          continue;
        }
@@ -336,7 +336,7 @@ index 849b3af462..164c33448d 100644
        // evaluate all fonts in this family for a match
        family->FindFontForChar(&data);
        if (data.mMatchDistance == 0.0) {
-@@ -1729,6 +1791,11 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
+@@ -1738,6 +1800,11 @@ bool gfxPlatformFontList::FindAndAddFamiliesLocked(
        aFontVisibilityProvider ? aFontVisibilityProvider->GetFontVisibility()
                                : FontVisibility::User;
  
@@ -349,7 +349,7 @@ index 849b3af462..164c33448d 100644
    // font-family request by the page), and RFP settings allow generics to be
    // unrestricted, bump the effective visibility level applied here so as to
 diff --git a/gfx/thebes/gfxPlatformFontList.h b/gfx/thebes/gfxPlatformFontList.h
-index 4719c99e05..7c4948214f 100644
+index 80fc796..59f3977 100644
 --- a/gfx/thebes/gfxPlatformFontList.h
 +++ b/gfx/thebes/gfxPlatformFontList.h
 @@ -654,6 +654,19 @@ class gfxPlatformFontList : public gfxFontInfoLoader {
@@ -373,10 +373,10 @@ index 4719c99e05..7c4948214f 100644
  
    bool AddWithLegacyFamilyName(const nsACString& aLegacyName,
 diff --git a/gfx/thebes/gfxUserFontSet.cpp b/gfx/thebes/gfxUserFontSet.cpp
-index 54433dc950..ef04e92585 100644
+index 50785b7..c3aa623 100644
 --- a/gfx/thebes/gfxUserFontSet.cpp
 +++ b/gfx/thebes/gfxUserFontSet.cpp
-@@ -473,6 +473,24 @@ void gfxUserFontEntry::DoLoadNextSrc(bool aIsContinue) {
+@@ -492,6 +492,24 @@ void gfxUserFontEntry::DoLoadNextSrc(bool aIsContinue) {
          fe = gfxPlatform::GetPlatform()->LookupLocalFont(
              fontSet->GetFontVisibilityProvider(), currSrc.mLocalName, Weight(),
              Width(), SlantStyle());
@@ -402,24 +402,28 @@ index 54433dc950..ef04e92585 100644
          // as this means we are dependent on any updates to the font list.
          mSeenLocalSource = true;
 diff --git a/gfx/thebes/moz.build b/gfx/thebes/moz.build
-index ab172d9588..182d793f6b 100644
+index fdc0eef..2b9d872 100644
 --- a/gfx/thebes/moz.build
 +++ b/gfx/thebes/moz.build
-@@ -295,3 +295,6 @@ LICENSED_UNDER["gfx-font-list"].paths = [
-     "gfxMacPlatformFontList.mm",
-     "gfxPlatformFontList.cpp",
+@@ -319,3 +319,6 @@ SOURCE_HEADERS += [
+     "gfxHarfBuzzShaper.h",
+     "SharedFontList-impl.h",
  ]
 +
 +# DOM Mask
 +LOCAL_INCLUDES += ["/camoucfg"]
 diff --git a/layout/style/moz.build b/layout/style/moz.build
-index 4b89cbf319..57690f6e1b 100644
+old mode 100644
+new mode 100755
+index b6c7dc8..250653c
 --- a/layout/style/moz.build
 +++ b/layout/style/moz.build
-@@ -369,3 +369,6 @@ if CONFIG["COMPILE_ENVIRONMENT"]:
-         "ServoStyleConsts.h",
+@@ -372,6 +372,8 @@ if CONFIG["COMPILE_ENVIRONMENT"]:
          inputs=["/servo/ports/geckolib", "/servo/components/style"],
      )
-+
-+# DOM Mask
+ 
 +LOCAL_INCLUDES += ["/camoucfg"]
++
+ SOURCE_HEADERS += [
+     "nsCSSVisitedDependentPropList.h",
+     "nsDOMCSSValueList.h",

@@ -119,9 +119,9 @@ context:
 
 - `webrtc-proxy-local-network.patch` keeps UDP host sockets behind a proxy and
   limits them to the local network (`NrSocketBase::RefusesDestination`). The
-  new patch adds `NrUdpRelaySocket`, which sends the rest through a SOCKS5 UDP
-  ASSOCIATE relay on the tab's proxy, and makes a refused destination fail at
-  once instead of being dropped silently.
+  SOCKS5 patch originally adds `NrUdpRelaySocket` for the relay. The
+  sandboxed-UDP patch below moves that I/O to the parent while retaining the
+  destination restrictions and normal blocked-UDP timeout behavior.
 - `webrtc-ip-spoofing.patch` rewrites candidate, SDP and `getStats()` addresses
   to `webrtc:ipv4`/`ipv6`; it makes up host candidates when none reached the
   page, never a srflx. It also decides whether a page is behind a proxy
@@ -133,13 +133,29 @@ context:
   refuses UDP, no srflx surfaces: the page reads a machine whose UDP is
   blocked, not one that made a STUN answer up.
 
-ICE sockets live in the socket process, and proxies are resolved in the
-parent. The patch adds an optional `LoadInfoArgs` to the existing
-`PProxyConfigLookup` constructor (`netwerk/ipc`), so the parent resolves the
-proxy with the tab's load info, as it does for the tab's own loads. Juggler's
-per-context proxy filter then picks that context's proxy. The SOCKS5 control
-connection (`WebrtcUdpAssociation`) runs in the socket process, so the relay
-sees the control connection and the datagrams come from the same address.
+Firefox 161 removes the socket process and runs this transport in content.
+`zz-webrtc-parent-transport.patch` follows `webrtc-socks5-udp.patch` and retains
+the parent-local TCP path and its blocked-port checks.
+`zz-webrtc-sandboxed-udp.patch` follows both: it replaces the raw
+`NrUdpRelaySocket` with `NrUdpSocketIpc` and passes the existing typed
+`WebrtcProxyConfig` through `PUDPSocket::Bind`.
+
+The parent UDP actor owns the SOCKS5 control connection and relay socket;
+content never opens raw relay sockets or resolves STUN names. Proxy resolution
+still uses the tab's load info, so Juggler selects the context's own proxy and
+credentials. Native STUN and blocked-port filtering remains in the parent,
+including separate filter state for unresolved names. A matching STUN
+transaction binds that state to the numeric peer returned by the relay.
+Further traffic is pinned to that numeric endpoint, never a new DNS answer.
+Both UDP and TCP authenticate content-owned window, tab and browsing-context
+IDs against the IPC sender, and reconstruct proxy-selection load information
+from the parent-owned window rather than accepting child-supplied principals.
+Unsupported or disconnected proxies drop traffic without falling back to
+unproxied network access. The content sandbox remains enabled.
+Default-route discovery connects a temporary UDP socket without sending a
+packet, leaving the data socket unconnected so same-host ICE peers still work.
+SOCKS TCP connections use the route to the proxy instead of binding to the ICE
+peer's interface, which Windows cannot use to reach a localhost proxy.
 
 ## Backports
 

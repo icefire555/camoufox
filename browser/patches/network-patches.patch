@@ -1,8 +1,8 @@
 diff --git a/netwerk/base/nsSocketTransport2.cpp b/netwerk/base/nsSocketTransport2.cpp
-index d617846df3..022d1a5427 100644
+index 57cb1a6..9b6c32e 100644
 --- a/netwerk/base/nsSocketTransport2.cpp
 +++ b/netwerk/base/nsSocketTransport2.cpp
-@@ -1622,7 +1622,13 @@ nsresult nsSocketTransport::InitiateSocket() {
+@@ -1677,7 +1677,13 @@ nsresult nsSocketTransport::InitiateSocket() {
    }
  #endif
  
@@ -18,7 +18,7 @@ index d617846df3..022d1a5427 100644
    if (status == PR_SUCCESS) {
      PR_SetFDInheritable(fd, false);
 diff --git a/netwerk/dns/DNS.cpp b/netwerk/dns/DNS.cpp
-index 6b8b0fea64..4722b6e93b 100644
+index 6b8b0fe..4722b6e 100644
 --- a/netwerk/dns/DNS.cpp
 +++ b/netwerk/dns/DNS.cpp
 @@ -4,6 +4,8 @@
@@ -48,7 +48,7 @@ index 6b8b0fea64..4722b6e93b 100644
    uint16_t port;
    if (this->raw.family == PR_AF_INET) {
 diff --git a/netwerk/dns/DNS.h b/netwerk/dns/DNS.h
-index 4077f003ab..44335fa1d7 100644
+index 4077f00..44335fa 100644
 --- a/netwerk/dns/DNS.h
 +++ b/netwerk/dns/DNS.h
 @@ -151,6 +151,9 @@ union NetAddr {
@@ -62,10 +62,10 @@ index 4077f003ab..44335fa1d7 100644
    bool ToStringBuffer(char* buf, uint32_t bufSize) const;
    bool ToString(nsACString& aOutput) const;
 diff --git a/netwerk/dns/moz.build b/netwerk/dns/moz.build
-index 2369794f24..8e80ebeaa4 100644
+index 9c30426..a3ce92d 100644
 --- a/netwerk/dns/moz.build
 +++ b/netwerk/dns/moz.build
-@@ -107,6 +107,7 @@ GeneratedFile(
+@@ -99,6 +99,7 @@ GeneratedFile(
  
  # need to include etld_data.inc
  LOCAL_INCLUDES += [
@@ -74,7 +74,7 @@ index 2369794f24..8e80ebeaa4 100644
      "/netwerk/ipc",
      "/netwerk/protocol/http",
 diff --git a/netwerk/dns/nsDNSService2.cpp b/netwerk/dns/nsDNSService2.cpp
-index 11d0b319d6..5e79cea81d 100644
+index 3bae5cb..fb3b300 100644
 --- a/netwerk/dns/nsDNSService2.cpp
 +++ b/netwerk/dns/nsDNSService2.cpp
 @@ -4,6 +4,8 @@
@@ -86,7 +86,7 @@ index 11d0b319d6..5e79cea81d 100644
  #include "DNSAdditionalInfo.h"
  #include "TRRService.h"
  #include "mozilla/ClearOnShutdown.h"
-@@ -1391,7 +1393,8 @@ nsDNSService::Observe(nsISupports* subject, const char* topic,
+@@ -1319,7 +1321,8 @@ nsDNSService::Observe(nsISupports* subject, const char* topic,
  uint16_t nsDNSService::GetAFForLookup(const nsACString& host,
                                        nsIDNSService::DNSFlags flags) {
    if (StaticPrefs::network_dns_disableIPv6() ||
@@ -97,10 +97,10 @@ index 11d0b319d6..5e79cea81d 100644
    }
  
 diff --git a/netwerk/protocol/http/HttpConnectionUDP.cpp b/netwerk/protocol/http/HttpConnectionUDP.cpp
-index 63353c402b..9d244330dd 100644
+index d4a41be..804d347 100644
 --- a/netwerk/protocol/http/HttpConnectionUDP.cpp
 +++ b/netwerk/protocol/http/HttpConnectionUDP.cpp
-@@ -280,6 +280,11 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
+@@ -311,6 +311,11 @@ nsresult HttpConnectionUDP::InitCommon(nsIUDPSocket* aSocket,
                                         const NetAddr& aPeerAddr,
                                         nsIInterfaceRequestor* callbacks,
                                         uint32_t caps, bool isInTunnel) {
@@ -113,22 +113,25 @@ index 63353c402b..9d244330dd 100644
  
    if (mConnInfo && mConnInfo->GetIsTrrServiceChannel()) {
 diff --git a/netwerk/protocol/http/moz.build b/netwerk/protocol/http/moz.build
-index 1b8068f235..101ab978e2 100644
+old mode 100644
+new mode 100755
+index d98ebf3..398338d
 --- a/netwerk/protocol/http/moz.build
 +++ b/netwerk/protocol/http/moz.build
-@@ -257,3 +257,6 @@ XPCOM_MANIFESTS += [
- ]
+@@ -240,6 +240,8 @@ XPCOM_MANIFESTS += [
  
  include("/tools/fuzzing/libfuzzer-config.mozbuild")
-+
-+# DOM Mask
+ 
 +LOCAL_INCLUDES += ["/camoucfg"]
-\ No newline at end of file
++
+ SOURCE_HEADERS += [
+     "AlternateServices.h",
+     "ASpdySession.h",
 diff --git a/netwerk/protocol/http/nsHttpHandler.cpp b/netwerk/protocol/http/nsHttpHandler.cpp
-index 0192e5f6f2..a43ecf238e 100644
+index 2dae4d2..8ef27ce 100644
 --- a/netwerk/protocol/http/nsHttpHandler.cpp
 +++ b/netwerk/protocol/http/nsHttpHandler.cpp
-@@ -12,6 +12,7 @@
+@@ -11,6 +11,7 @@
  #include "EventTokenBucket.h"
  #include "HttpLog.h"
  #include "LoadContextInfo.h"
@@ -136,7 +139,8 @@ index 0192e5f6f2..a43ecf238e 100644
  #include "SerializedLoadContext.h"
  #include "TRRServiceChannel.h"
  #include "Tickler.h"
-@@ -993,6 +994,26 @@ uint8_t nsHttpHandler::UrgencyFromCoSFlags(uint32_t cos,
+@@ -987,7 +988,27 @@ uint8_t nsHttpHandler::UrgencyFromCoSFlags(uint32_t cos,
+ // nsHttpHandler <private>
  //-----------------------------------------------------------------------------
  
 +// Camoufox: the spoofed User-Agent, or null without one. CAMOU_CONFIG never
@@ -163,7 +167,7 @@ index 0192e5f6f2..a43ecf238e 100644
    if (aShouldResistFingerprinting && !mSpoofedUserAgent.IsEmpty()) {
      LOG(("using spoofed userAgent : %s\n", mSpoofedUserAgent.get()));
      return mSpoofedUserAgent;
-@@ -2107,6 +2117,10 @@ nsresult nsHttpHandler::SetAcceptLanguages() {
+@@ -2086,6 +2107,10 @@ nsresult nsHttpHandler::SetAcceptLanguages() {
    }
  
    MOZ_ASSERT(NS_IsMainThread());
@@ -174,7 +178,7 @@ index 0192e5f6f2..a43ecf238e 100644
  
    mAcceptLanguagesIsDirty = false;
  
-@@ -2123,6 +2137,24 @@ nsresult nsHttpHandler::SetAcceptLanguages() {
+@@ -2102,6 +2127,24 @@ nsresult nsHttpHandler::SetAcceptLanguages() {
  
  nsresult nsHttpHandler::SetAcceptEncodings(const char* aAcceptEncodings,
                                             bool isSecure, bool isDictionary) {

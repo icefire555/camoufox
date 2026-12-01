@@ -56,7 +56,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import resolve_binary  # noqa: E402
+from helpers import WEBRTC_LOOPBACK, resolve_binary  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
 PAGE = b"<!doctype html><title>proxied</title><body>"
@@ -87,26 +87,6 @@ GATHER = """mw:async (stun) => {
   pc.close();
   return {cands, stats, elapsed};
 }"""
-
-LOOPBACK = """mw:async () => {
-  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
-  a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
-  b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
-  const channel = a.createDataChannel('probe');
-  const received = new Promise(resolve => {
-    b.ondatachannel = e => { e.channel.onmessage = m => resolve(m.data); };
-    setTimeout(() => resolve('timeout'), 15000);
-  });
-  channel.onopen = () => channel.send('ping');
-  await a.setLocalDescription(await a.createOffer());
-  await b.setRemoteDescription(a.localDescription);
-  await b.setLocalDescription(await b.createAnswer());
-  await a.setRemoteDescription(b.localDescription);
-  const message = await received;
-  a.close(); b.close();
-  return message;
-}"""
-
 
 def lan_ip() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -460,7 +440,7 @@ async def judge(lan: str, stun: "StunServer") -> int:
             gather = await page.evaluate(GATHER, stun_url)
             await asyncio.sleep(0.5)
             sources = stun.sources[before_stun:]
-            loopback = await page.evaluate(LOOPBACK)
+            loopback = await page.evaluate(WEBRTC_LOOPBACK)
             await asyncio.sleep(1.0)
             results[label] = {"gather": gather, "sources": sources, "loopback": loopback,
                               "mdns": mdns.seen[before_mdns:]}

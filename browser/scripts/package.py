@@ -240,12 +240,15 @@ def add_includes_to_package(package_file, includes, fonts, new_file, target, ver
             elif os.path.exists(os.path.join(target_dir, path)):
                 os.remove(os.path.join(target_dir, path))
 
-        # Update package
+        # A fresh archive cannot retain old PE files with normalized timestamps.
         readable_by_all(temp_dir)
-        run(join(['7z', 'u', new_file, f'{temp_dir}/*', '-r', '-mx=9']))
-        unreadable = unreadable_entries(new_file)
-        if unreadable:
-            raise SystemExit(f'{new_file} has entries other users cannot read: {unreadable[:10]}')
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(new_file))) as output:
+            archive = os.path.join(output, os.path.basename(new_file))
+            run(join(['7z', 'u', archive, f'{temp_dir}/*', '-r', '-mx=9']))
+            unreadable = unreadable_entries(archive)
+            if unreadable:
+                raise SystemExit(f'{new_file} has entries other users cannot read: {unreadable[:10]}')
+            os.replace(archive, new_file)
 
 
 def get_args():
@@ -277,12 +280,13 @@ def main():
     # Build the package
     src_dir = find_src_dir('.', args.version, args.release)
     moz_target = get_moz_target(target=args.os, arch=args.arch)
+    package_basename = f'camoufox-{args.version}-{args.release}.en-US.{moz_target}'
     with temp_cd(src_dir):
         # Create package files
-        run('./mach package')
+        run(join(['env', f'MOZ_SIMPLE_PACKAGE_NAME={package_basename}', './mach', 'package']))
         # Find package files
         search_path = os.path.abspath(
-            f'obj-{moz_target}/dist/camoufox-{args.version}-{args.release}.*.{file_ext}'
+            f'obj-{moz_target}/dist/{package_basename}.{file_ext}'
         )
 
     # Copy package files
@@ -299,7 +303,7 @@ def main():
         sys.exit(1)
 
     # Find the package file
-    package_pattern = f'camoufox-{args.version}-{args.release}.en-US.*.{file_ext}'
+    package_pattern = f'{package_basename}.{file_ext}'
     package_files = glob.glob(package_pattern)
     if not package_files:
         print(f"Error: No package file found matching pattern: {package_pattern}")

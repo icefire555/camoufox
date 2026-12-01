@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
 The Remote Settings collections that decide what a page can see, bundled as
-dumps so the browser never polls Mozilla's servers (rule
-no-background-traffic in ci/tribal-rules.yml).
+dumps for offline startup. The browser also receives live security-list updates.
 
 Run after a Firefox version bump, then commit what it writes:
     python3 scripts/remote_settings.py pin
@@ -20,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PIN = os.path.join(HERE, 'data', 'remote-settings.json')
 DUMPS = os.path.join(HERE, '..', 'additions', 'services', 'settings', 'dumps', 'main')
 UPSTREAM = os.path.join(HERE, '..', 'upstream.sh')
-SERVER = 'https://firefox.settings.services.mozilla.com/v1'
+SERVER = 'https://firefox.settings.services.mozilla.com/v2'
 COLLECTIONS = (
     'bounce-tracking-protection-exceptions',
     'fingerprinting-protection-overrides',
@@ -72,16 +71,14 @@ def pin():
         changeset = json.loads(
             fetch(f'{SERVER}/buckets/main/collections/{collection}/changeset?_expected=0')
         )
-        # Attachments are megabytes per Firefox version, so only this version's
-        # go in. The browser evaluates the filters of everything else itself.
-        records = [
-            r for r in changeset['changes'] if 'attachment' not in r or applies_to(r, major)
-        ]
+        # Signatures cover the entire record set, not just this Firefox's entries.
+        records = changeset['changes']
         with open(os.path.join(DUMPS, f'{collection}.json'), 'w', encoding='utf-8') as fh:
-            json.dump({'data': records, 'timestamp': changeset['timestamp']}, fh, sort_keys=True)
+            json.dump({'data': records, 'timestamp': changeset['timestamp'],
+                       'metadata': changeset['metadata']}, fh, sort_keys=True)
         counts[collection] = len(records)
         for record in records:
-            if 'attachment' not in record:
+            if 'attachment' not in record or not applies_to(record, major):
                 continue
             body = fetch(attachments + record['attachment']['location'])
             if hashlib.sha256(body).hexdigest() != record['attachment']['hash']:

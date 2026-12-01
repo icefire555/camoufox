@@ -212,6 +212,25 @@ def own_address() -> str:
         return probe.getsockname()[0]
 
 
+WEBRTC_LOOPBACK = """mw:async () => {
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  a.onicecandidate = e => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
+  b.onicecandidate = e => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
+  const channel = a.createDataChannel('probe');
+  const received = new Promise(resolve => {
+    b.ondatachannel = e => { e.channel.onmessage = m => resolve(m.data); };
+    setTimeout(() => resolve('timeout'), 15000);
+  });
+  channel.onopen = () => channel.send('ping');
+  await a.setLocalDescription(await a.createOffer());
+  await b.setRemoteDescription(a.localDescription);
+  await b.setLocalDescription(await b.createAnswer());
+  await a.setRemoteDescription(b.localDescription);
+  const message = await received;
+  a.close(); b.close();
+  return message;
+}"""
+
 STUN_COOKIE = 0x2112A442
 
 

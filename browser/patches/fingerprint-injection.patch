@@ -1,17 +1,20 @@
 diff --git a/dom/base/moz.build b/dom/base/moz.build
-index 82a49c2d26..ac1d2ddbf4 100644
+old mode 100644
+new mode 100755
+index 4e7ee47..5fd2f70
 --- a/dom/base/moz.build
 +++ b/dom/base/moz.build
-@@ -667,3 +667,6 @@ GeneratedFile(
-         "/servo/components/style/properties/counted_unknown_properties.py",
+@@ -669,6 +669,8 @@ GeneratedFile(
      ],
  )
-+
-+# DOM Mask
+ 
 +LOCAL_INCLUDES += ["/camoucfg"]
-\ No newline at end of file
++
+ SOURCE_HEADERS += [
+     "CharacterDataBufferGeneric.h",
+     "CharacterDataBufferGenericFwd.h",
 diff --git a/dom/base/nsGlobalWindowInner.cpp b/dom/base/nsGlobalWindowInner.cpp
-index 095b2f6fd4..bb0c62cd48 100644
+index 33c4452..b8afdee 100644
 --- a/dom/base/nsGlobalWindowInner.cpp
 +++ b/dom/base/nsGlobalWindowInner.cpp
 @@ -3,6 +3,7 @@
@@ -22,7 +25,7 @@ index 095b2f6fd4..bb0c62cd48 100644
  
  #include <inttypes.h>
  #include <stdio.h>
-@@ -3753,6 +3754,10 @@ nsresult nsGlobalWindowInner::GetInnerHeight(CallerType aCallerType,
+@@ -3774,6 +3775,10 @@ nsresult nsGlobalWindowInner::GetInnerHeight(CallerType aCallerType,
  
  int32_t nsGlobalWindowInner::GetOuterWidth(CallerType aCallerType,
                                             ErrorResult& aError) {
@@ -33,7 +36,7 @@ index 095b2f6fd4..bb0c62cd48 100644
    FORWARD_TO_OUTER_OR_THROW(GetOuterWidthOuter, (aCallerType, aError), aError,
                              0);
  }
-@@ -3773,11 +3778,17 @@ double nsGlobalWindowInner::ScreenEdgeSlopY() const {
+@@ -3794,11 +3799,17 @@ double nsGlobalWindowInner::ScreenEdgeSlopY() const {
  
  int32_t nsGlobalWindowInner::GetScreenX(CallerType aCallerType,
                                          ErrorResult& aError) {
@@ -51,7 +54,7 @@ index 095b2f6fd4..bb0c62cd48 100644
    FORWARD_TO_OUTER_OR_THROW(GetScreenYOuter, (aCallerType, aError), aError, 0);
  }
  
-@@ -3808,6 +3819,15 @@ static nsPresContext* GetPresContextForRatio(Document* aDoc) {
+@@ -3829,6 +3840,15 @@ static nsPresContext* GetPresContextForRatio(Document* aDoc) {
    return nullptr;
  }
  
@@ -67,7 +70,7 @@ index 095b2f6fd4..bb0c62cd48 100644
  double nsGlobalWindowInner::GetDevicePixelRatio(CallerType aCallerType,
                                                  ErrorResult& aError) {
    ENSURE_ACTIVE_DOCUMENT(aError, 0.0);
-@@ -3830,6 +3850,17 @@ double nsGlobalWindowInner::GetDevicePixelRatio(CallerType aCallerType,
+@@ -3851,6 +3871,17 @@ double nsGlobalWindowInner::GetDevicePixelRatio(CallerType aCallerType,
      }
    }
  
@@ -86,7 +89,7 @@ index 095b2f6fd4..bb0c62cd48 100644
           double(presContext->AppUnitsPerDevPixel());
  }
 diff --git a/dom/base/nsScreen.cpp b/dom/base/nsScreen.cpp
-index 3b48a7f1e2..4b989dd48a 100644
+index 3b48a7f..4b989dd 100644
 --- a/dom/base/nsScreen.cpp
 +++ b/dom/base/nsScreen.cpp
 @@ -4,6 +4,8 @@
@@ -123,7 +126,7 @@ index 3b48a7f1e2..4b989dd48a 100644
    if (ShouldResistFingerprinting(RFPTarget::ScreenAvailRect)) {
      return GetTopWindowInnerRectForRFP();
 diff --git a/dom/workers/WorkerNavigator.cpp b/dom/workers/WorkerNavigator.cpp
-index 50dbb0847d..567e832a35 100644
+index 50dbb08..567e832 100644
 --- a/dom/workers/WorkerNavigator.cpp
 +++ b/dom/workers/WorkerNavigator.cpp
 @@ -3,6 +3,7 @@
@@ -181,14 +184,17 @@ index 50dbb0847d..567e832a35 100644
    MOZ_ASSERT(rts);
  
 diff --git a/dom/workers/moz.build b/dom/workers/moz.build
-index f5ec1301a7..294a1c7a03 100644
+old mode 100644
+new mode 100755
+index cfa7b84..20c0667
 --- a/dom/workers/moz.build
 +++ b/dom/workers/moz.build
-@@ -110,3 +110,6 @@ MARIONETTE_MANIFESTS += ["test/marionette/manifest.toml"]
- XPCSHELL_TESTS_MANIFESTS += ["test/xpcshell/xpcshell.toml"]
+@@ -111,6 +111,8 @@ XPCSHELL_TESTS_MANIFESTS += ["test/xpcshell/xpcshell.toml"]
  
  BROWSER_CHROME_MANIFESTS += ["test/browser.toml"]
-+
-+# DOM Mask
+ 
 +LOCAL_INCLUDES += ["/camoucfg"]
-\ No newline at end of file
++
+ SOURCE_HEADERS += [
+     "ChromeWorkerScope.h",
+     "MessageEventRunnable.h",

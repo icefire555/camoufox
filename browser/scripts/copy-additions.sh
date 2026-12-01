@@ -41,7 +41,6 @@ fi
 # Copy ALL new files/folders from ../additions to .
 run 'cp -r ../additions/* .'
 
-# Override the firefox version
-for file in "browser/config/version.txt" "browser/config/version_display.txt"; do
-    echo "${version}-${release}" > "$file"
-done
+# Keep the engine version valid for Mozilla's version-gated security lists.
+echo "${version}" > "browser/config/version.txt"
+echo "${version}" > "browser/config/version_display.txt"

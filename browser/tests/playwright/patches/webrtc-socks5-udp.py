@@ -59,14 +59,18 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import own_address, resolve_binary, stun_binding_response  # noqa: E402
+from helpers import WEBRTC_LOOPBACK, own_address, resolve_binary, stun_binding_response  # noqa: E402
 
 SPOOFED_IP = "203.0.113.9"
 STUN_ADDR = ("198.51.100.1", 3478)
+LAN_STUN_ADDR = ("10.77.0.1", 3478)
 STUN_NAME = "stun.relay.test"
+TURN_PIN_NAME = "turn.pin.test"
+TURN_PIN_ORIGINAL = ("198.51.100.1", 3479)
+TURN_PIN_RESPONDER = ("198.51.100.2", 3479)
 # With its 10-byte relay header, this fills the relay read of 262 + 9216 bytes.
 OVERSIZED = 9468
-NAMES = {STUN_NAME: STUN_ADDR[0]}
+NAMES = {STUN_NAME: STUN_ADDR[0], TURN_PIN_NAME: TURN_PIN_ORIGINAL[0]}
 PAGE = b"<!doctype html><title>proxied</title><body>"
 TURN_TCP = f"turn:{STUN_ADDR[0]}:{STUN_ADDR[1]}?transport=tcp"
 CREDENTIALS = ("guard-user", "guard-password")
@@ -199,12 +203,13 @@ class Internet:
 class StunServer:
     """Answers Binding requests with the source it saw as XOR-MAPPED-ADDRESS."""
 
-    def __init__(self, net: Internet) -> None:
+    def __init__(self, net: Internet, address: tuple = STUN_ADDR) -> None:
         self.net = net
+        self.address = address
         self.requests = []  # source of every Binding request
         self.mapped = []  # every XOR-MAPPED-ADDRESS returned, "ip:port"
         self.oversized = False  # send a datagram past the read buffer before each answer
-        net.hosts[STUN_ADDR] = self.on_datagram
+        net.hosts[address] = self.on_datagram
 
     def on_datagram(self, data: bytes, src: tuple) -> None:
         response = stun_binding_response(data, *src)
@@ -213,8 +218,33 @@ class StunServer:
         self.requests.append(src)
         self.mapped.append(f"{src[0]}:{src[1]}")
         if self.oversized:
-            self.net.send(b"\xff" * OVERSIZED, STUN_ADDR, src)
-        self.net.send(response, STUN_ADDR, src)
+            self.net.send(b"\xff" * OVERSIZED, self.address, src)
+        self.net.send(response, self.address, src)
+
+
+class ChallengingTurnServer:
+    """A different endpoint answers the named server's request with a challenge."""
+
+    def __init__(self, net: Internet) -> None:
+        self.net = net
+        self.original = []
+        self.consenting = []
+        net.hosts[TURN_PIN_ORIGINAL] = self.challenge
+        net.hosts[TURN_PIN_RESPONDER] = self.receive_consented
+
+    def challenge(self, data: bytes, source: tuple) -> None:
+        if len(data) < 20 or struct.unpack("!HHI", data[:8])[0::2] != (3, 0x2112A442):
+            return
+        self.original.append(source)
+        attributes = b""
+        for kind, value in ((0x0009, b"\0\0\x04\x01Unauthorized"),
+                            (0x0014, b"guard"), (0x0015, b"guard-nonce")):
+            attributes += struct.pack("!HH", kind, len(value)) + value + bytes((-len(value)) % 4)
+        response = struct.pack("!HHI", 0x0113, len(attributes), 0x2112A442) + data[8:20] + attributes
+        self.net.send(response, TURN_PIN_RESPONDER, source)
+
+    def receive_consented(self, data: bytes, source: tuple) -> None:
+        self.consenting.append(source)
 
 
 async def read_addr(reader: asyncio.StreamReader, atyp: int) -> tuple:
@@ -403,6 +433,8 @@ async def main() -> int:
 
     net = Internet()
     stun = StunServer(net)
+    lan_stun = StunServer(net, LAN_STUN_ADDR)
+    pinning_turn = ChallengingTurnServer(net)
     relaying = Socks5Proxy(net, "198.51.100.10")
     refusing = Socks5Proxy(net, "198.51.100.20", udp=False)
     peer_a = Socks5Proxy(net, "198.51.100.30")
@@ -461,6 +493,9 @@ async def main() -> int:
         ip_requests, ip_mapped = list(stun.requests), list(stun.mapped)
         by_name = await page.evaluate(GATHER, f"stun:{STUN_NAME}:{STUN_ADDR[1]}")
         name_requests, name_mapped = stun.requests[len(ip_requests):], stun.mapped[len(ip_mapped):]
+        via_lan = await page.evaluate(GATHER, f"stun:{LAN_STUN_ADDR[0]}:{LAN_STUN_ADDR[1]}")
+        via_pinning = await page.evaluate(
+            GATHER, f"turn:{TURN_PIN_NAME}:{TURN_PIN_ORIGINAL[1]}?transport=udp")
         blob_page = await blob_page_of(page)
         blob_url = blob_page.url
         before = len(stun.requests)
@@ -475,6 +510,11 @@ async def main() -> int:
         via_http = await http_page.evaluate(GATHER, f"stun:{STUN_NAME}:{STUN_ADDR[1]}")
         refused_page = await page_behind(browser, socks(refusing))
         via_refused = await refused_page.evaluate(GATHER, stun_url)
+        local_loopbacks = {
+            label: await peer.evaluate(WEBRTC_LOOPBACK)
+            for label, peer in (("SOCKS5", page), ("SOCKS5 refusing UDP", refused_page),
+                                ("HTTP proxy", http_page))
+        }
 
         blank = await page.context.new_page()
         via_blank = await gather_through(blank)
@@ -522,6 +562,20 @@ async def main() -> int:
     a_to_b = sum(1 for s, d in net.delivered if s in peer_a.publics() and d in peer_b.publics())
     b_to_a = sum(1 for s, d in net.delivered if s in peer_b.publics() and d in peer_a.publics())
     checks = [
+        ("hostname consent pins subsequent traffic to the actual numeric responder",
+         bool(pinning_turn.consenting) and bool(pinning_turn.original)
+         and len(pinning_turn.original) == len(set(pinning_turn.original))
+         and set(pinning_turn.consenting) <= set(pinning_turn.original)
+         and (1, *TURN_PIN_RESPONDER) in relaying.destinations
+         and via_pinning["elapsed"] is not None,
+         f"{len(pinning_turn.original)} initial named requests; "
+         f"{len(pinning_turn.consenting)} requests to the consenting endpoint"),
+        ("a private-network STUN address is reached only through the SOCKS5 relay",
+         bool(lan_stun.requests) and set(lan_stun.requests) <= relaying.publics()
+         and len(via_lan["srflx"]) == 1 and via_lan["srflx"][0] in lan_stun.mapped,
+         f"{lan_stun.requests}, srflx {via_lan['srflx']}"),
+        *[(f"{label}: two peer connections on the same page still connect",
+           message == "ping", message) for label, message in local_loopbacks.items()],
         ("SOCKS5: the STUN server got Binding requests, all from the context's relay",
          bool(ip_requests) and {f"{h}:{p}" for h, p in ip_requests} <= relay_publics,
          f"{len(ip_requests)} requests from {sorted({f'{h}:{p}' for h, p in ip_requests})}"),

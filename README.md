@@ -33,17 +33,28 @@ Browsing API key, so this keyless build does not claim that protection.
 Both Firefox version fields stay `161.0`; the Camoufox beta label is package-only
 because Mozilla also uses the display version to select protection lists.
 
-Keep the `camoufox` and `camoucore` checkouts as siblings. From their parent
-directory, install both local Python sources together:
+Install both paired Python packages directly from the forks and fetch the
+published `v161.0-beta.35` Linux/Windows x86_64 browser release:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install "git+https://github.com/icefire555/camoucore.git@security/no-telemetry#subdirectory=python" "git+https://github.com/icefire555/camoufox.git@security/firefox-161-no-telemetry"
+.\.venv\Scripts\camoufox.exe fetch
+```
+
+Or install from sibling local checkouts (`camoufox` and `camoucore`):
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install .\camoucore\python .\camoufox
 ```
 
-The wrapper requires the unpublished local driver version `0.6.3b161`
-(`0.6.3-beta.161` on npm), so it cannot silently use the ordinary upstream
-`0.6.3` launcher. For npm, install, build and pack the local sources:
+The wrapper pins both the unpublished local driver version `0.6.3b161`
+(`0.6.3-beta.161` on npm) and the `icefire555/camoufox` `v161.0-beta.35` browser
+release (`camoufox_pin/browser-pin.json`), so `camoufox fetch` downloads only
+the fork's verified Linux or Windows x86_64 release and never silently falls
+back to upstream `0.6.3` or upstream browser binaries. For npm, install, build
+and pack the local sources:
 
 ```powershell
 npx --yes pnpm@10.33.4 --dir .\camoucore install --frozen-lockfile --ignore-scripts
@@ -53,10 +64,8 @@ npm install --install-links --ignore-scripts .\camoucore\typescript .\camoufox\n
 
 Do not publish these packages as upstream releases.
 
-Build the browser on Linux using the instructions below. Extract the resulting
-Windows package and set `CAMOUFOX_EXECUTABLE_PATH` to its `camoufox.exe`, or pass
-`executable_path` explicitly. **Do not use `camoufox fetch` for this build**:
-it downloads published upstream binaries, not this branch's browser.
+You can also point `CAMOUFOX_EXECUTABLE_PATH` (or `executable_path=...`) at a
+locally extracted build instead of using `camoufox fetch`.
 Mozilla's binary updater remains disabled because it cannot update a patched
 Camoufox build; future Firefox security updates still require rebuilding.
 

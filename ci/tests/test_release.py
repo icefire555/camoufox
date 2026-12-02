@@ -268,9 +268,16 @@ def test_the_pin_and_the_driver_agree_on_its_format(tmp_path):
         ("official", "156.0.1", "beta.33", "v156.0.1-beta.33")
 
 
-def test_the_checked_in_wrapper_is_unpinned_and_pins_one_exact_camoucore():
+def test_the_checked_in_wrapper_is_pinned_to_the_fork_release_and_one_exact_camoucore():
+    expected = {
+        "tag": "v161.0-beta.35",
+        "repo": "icefire555/camoufox",
+        "repo_name": "Icefire",
+        "version": "161.0",
+        "build": "beta.35",
+    }
     for rel in release.PIN_PATHS:
-        assert json.loads((release.REPO_ROOT / rel).read_text()) == {}, f"{rel} is stamped only by a release"
+        assert json.loads((release.REPO_ROOT / rel).read_text()) == expected, f"{rel} should pin the fork browser release"
     assert re.fullmatch(r"\d+\.\d+\.\d+(-beta\.\d+)?", release.driver_version())
     # Both extras' lines name camoucore itself, not a renamed or second package.
     pyproject = (release.REPO_ROOT / "pyproject.toml").read_text()

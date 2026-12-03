@@ -68,6 +68,9 @@ You can also point `CAMOUFOX_EXECUTABLE_PATH` (or `executable_path=...`) at a
 locally extracted build instead of using `camoufox fetch`.
 Mozilla's binary updater remains disabled because it cannot update a patched
 Camoufox build; future Firefox security updates still require rebuilding.
+See [`docs/fork-upgrade-runbook.md`](docs/fork-upgrade-runbook.md) (and
+`python3 -m ci.fork_upgrade check`) for the repeatable upgrade checklist and
+difficulty log.
 
 The Windows x86_64 package passed 1,048 browser checks across eight profiles,
 46 proxied-WebRTC checks (including alternate-endpoint hostname consent,

@@ -1,5 +1,5 @@
 diff --git a/dom/base/TextInputProcessor.cpp b/dom/base/TextInputProcessor.cpp
-index 929e614023..889790b7d8 100644
+index 929e614..889790b 100644
 --- a/dom/base/TextInputProcessor.cpp
 +++ b/dom/base/TextInputProcessor.cpp
 @@ -2,6 +2,7 @@
@@ -19,7 +19,9 @@ index 929e614023..889790b7d8 100644
        NS_WARN_IF(aKeyboardEvent.mKeyNameIndex == KEY_NAME_INDEX_USE_STRING)) {
      return NS_ERROR_INVALID_ARG;
 diff --git a/dom/base/nsContentUtils.cpp b/dom/base/nsContentUtils.cpp
-index 5c41420da8..6d23c2ed28 100644
+old mode 100644
+new mode 100755
+index 03d1194..7f4021e
 --- a/dom/base/nsContentUtils.cpp
 +++ b/dom/base/nsContentUtils.cpp
 @@ -4,6 +4,7 @@
@@ -30,16 +32,16 @@ index 5c41420da8..6d23c2ed28 100644
  #include "nsContentUtils.h"
  
  #include <fmt/format.h>
-@@ -10560,6 +10561,7 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
+@@ -10618,6 +10619,7 @@ Result<bool, nsresult> nsContentUtils::SynthesizeMouseEvent(
    mouseOrPointerEvent.mJugglerEventId = aMouseEventData.mJugglerEventId;
    mouseOrPointerEvent.convertToPointer = aOptions.mConvertToPointer;
    mouseOrPointerEvent.mCallbackId = notifier.SaveCallback();
 +  mouseOrPointerEvent.mTimeStamp = MaskConfig::InputTimeStamp();
- 
-   nsPresContext* presContext = aPresShell->GetPresContext();
-   if (!presContext) {
+   if (!aMouseEventData.mCommand.IsEmpty()) {
+     MOZ_ASSERT(XRE_IsParentProcess(),
+                "Command can only be specified from parent process.");
 diff --git a/dom/base/nsDOMWindowUtils.cpp b/dom/base/nsDOMWindowUtils.cpp
-index d93380181f..4fa15b4d10 100644
+index e0aa02d..f092300 100644
 --- a/dom/base/nsDOMWindowUtils.cpp
 +++ b/dom/base/nsDOMWindowUtils.cpp
 @@ -2,6 +2,7 @@
@@ -50,7 +52,7 @@ index d93380181f..4fa15b4d10 100644
  #include "nsDOMWindowUtils.h"
  
  #include <algorithm>
-@@ -792,6 +793,7 @@ nsDOMWindowUtils::SendWheelEvent(float aX, float aY, double aDeltaX,
+@@ -803,6 +804,7 @@ nsDOMWindowUtils::SendWheelEvent(float aX, float aY, double aDeltaX,
    mozilla::widget::AutoSynthesizedEventCallbackNotifier notifier(aCallback);
  
    WidgetWheelEvent wheelEvent(true, eWheel, widget);

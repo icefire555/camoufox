@@ -22,7 +22,7 @@
 
 ## Local security build
 
-This branch targets Firefox **161.0**, enables Mozilla blocked-URI checks,
+This branch targets Firefox **162.0**, enables Mozilla blocked-URI checks,
 and permits live Remote Settings security updates.
 Mozilla telemetry remains disabled. The paired local camoucore branch removes
 Camoufox's anti-bot telemetry integration rather than merely opting out.
@@ -30,11 +30,11 @@ Security-list updates intentionally contact Mozilla; this is not a zero-network
 browser. **Google Safe Browsing phishing, malware and download checks are off.**
 Firefox disables Google's threat updates without a build-time Google Safe
 Browsing API key, so this keyless build does not claim that protection.
-Both Firefox version fields stay `161.0`; the Camoufox beta label is package-only
+Both Firefox version fields stay `162.0`; the Camoufox beta label is package-only
 because Mozilla also uses the display version to select protection lists.
 
 Install both paired Python packages directly from the forks and fetch the
-published `v161.0-beta.35` Linux/Windows x86_64 browser release:
+published `v162.0-beta.36` Linux/Windows x86_64 browser release:
 
 ```powershell
 python -m venv .venv
@@ -50,7 +50,7 @@ python -m venv .venv
 ```
 
 The wrapper pins both the unpublished local driver version `0.6.3b161`
-(`0.6.3-beta.161` on npm) and the `icefire555/camoufox` `v161.0-beta.35` browser
+(`0.6.3-beta.161` on npm) and the `icefire555/camoufox` `v162.0-beta.36` browser
 release (`camoufox_pin/browser-pin.json`), so `camoufox fetch` downloads only
 the fork's verified Linux or Windows x86_64 release and never silently falls
 back to upstream `0.6.3` or upstream browser binaries. For npm, install, build

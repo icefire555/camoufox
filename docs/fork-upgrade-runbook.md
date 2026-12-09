@@ -17,8 +17,8 @@ and [`browser/patches/patch-dependencies.md`](../browser/patches/patch-dependenc
 |---|---|---|---|
 | 1. Check Mozilla release & advisories | ~1 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade check`) |
 | 2. Bump `upstream.sh` + PGO + Remote Settings pins | ~2 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade bump ... --pin`) |
-| 3. Refresh `contentaccessible-manifest.json` | ~2 min | ~2 min | Semi (run `gen-contentaccessible-manifest.py` on stock Firefox) |
-| 4. Apply all 72 patches & resolve rejects | Usually **0 rejects** | Typically **5–15 patches** (line/API churn; occasionally subsystem changes) | Dry-run automated (`make dir`); conflict porting is manual/agent-assisted |
+| 3. Refresh `contentaccessible-manifest.json` | ~2 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade refresh-manifest`) |
+| 4. Apply all 72 patches & resolve rejects | Usually **0 rejects** | Typically **2-15 patches** (line/API churn; occasionally subsystem changes) | Fast non-destructive audit automated (`audit-patches`); conflict porting is manual/agent-assisted |
 | 5. Fast C++ compile check (`--preflight`) | ~2–5 min | ~2–10 min | **Yes** (`python3 -m ci.run_build --target ... --preflight`) |
 | 6. Full PGO+LTO build & package (Linux + Windows) | ~20–40 min/target | ~30–45 min/target | **Yes** (`ci.run_build` inside reusable Linux build container) |
 | 7. Binary hash & runtime verification | ~5–10 min | ~10–15 min | **Yes** (`verify-package`, `run_build_tester`, `run_patch_guards`) |
@@ -48,19 +48,23 @@ python3 -m ci.fork_upgrade bump <firefox-version> --pin
 
 This updates `browser/upstream.sh` (incrementing `beta.N`), fetches the official Mozilla PGO profile pins (`browser/scripts/data/pgo-profiles.json`), and refreshes the full signed Mozilla Remote Settings v2 snapshot (`browser/additions/services/settings/dumps/main/`).
 
-Also refresh stock Firefox content-accessible resource parity metadata once the stock Firefox archive/binary for `<firefox-version>` is available:
+Also refresh stock Firefox content-accessible resource parity metadata inside the Linux build container:
 
 ```bash
-python3 browser/scripts/gen-contentaccessible-manifest.py /path/to/stock-firefox
+python3 -m ci.fork_upgrade refresh-manifest
 ```
 
 ### 3. Rebase patches inside the Linux build container
 
 Use a resource-bounded Linux container (32 GiB RAM, `CARGO_BUILD_JOBS=2`, persistent `/build` volume and `/root/.mozbuild` toolchain cache) so toolchains and `ccache` stay warm across upgrades:
 
-1. Fetch fresh Firefox source and run `make dir` (from `browser/`) to list every patch that fails to apply.
-2. Fix broken patches one at a time using [`patch-upgrading-guide.md`](patch-upgrading-guide.md). **Never hand-edit `.patch` hunks** — edit the tree and regenerate with `make diff`.
-3. Verify the entire patch stack applies cleanly to pristine upstream files with zero rejects and zero drift.
+1. Fetch and extract fresh Firefox source with `make setup-minimal` (from `browser/`), then run a non-destructive 2-second patch audit before mutating the tree:
+   ```bash
+   python3 -m ci.fork_upgrade audit-patches --source browser/camoufox-<ver>-<rel>
+   ```
+2. Fix broken patches one at a time using [`patch-upgrading-guide.md`](patch-upgrading-guide.md). **Never hand-edit `.patch` hunks** - edit the tree and regenerate with `make diff` (or `git diff --no-index` against exact pre-patch baselines).
+3. **Never delete `*.orig` recursively across the Firefox tree**: vendored Rust crates under `third_party/rust/` ship `Cargo.toml.orig` files that Cargo validates against `.cargo-checksum.json`. Delete only specific `.rej`/`.orig` files next to files you patched.
+4. Verify the entire patch stack applies cleanly to pristine upstream files with zero rejects and zero drift.
 
 ### 4. Run real compile preflight *before* a full link
 
@@ -156,6 +160,8 @@ Keep these intact on every uplift:
    - Mozilla's Rust version metadata in `browser/scripts/_mixin.py` can change alias format across major versions.
    - `make package-windows` writes to `browser/`, whereas `ci.run_build` moves the final archive to `browser/dist/`. Always verify binary hashes with `ci.fork_upgrade verify-package`.
    - Marionette's default recommended prefs disable security protections during tests; keep `remote.prefs.recommended = false` in `tracking-protection-lists.py`.
+   - **Never sweep `*.orig` globally** (it removes `third_party/rust/**/Cargo.toml.orig` and breaks Cargo checksums).
+   - **Check `contentaccessible-parity.py` `LIVE_PROBES` after refreshing `contentaccessible-manifest.json`**: if stock Firefox removes `contentaccessible=yes` from a chrome package (as Firefox 162.0 did for `chrome://global/content/`), update `LIVE_PROBES` to match stock.
 
 ---
 
@@ -166,4 +172,5 @@ Track every upgrade here to measure friction and decide what to automate next.
 | Date | Upgrade | Patches touched | Key blockers / surprises | Verification | Notes for next bump |
 |---|---|---|---|---|---|
 | 2026-11-30 / 2026-12-01 | `159.0` -> `161.0` (`beta.35`) | 15 rebased + 2 new (`70 -> 72` total) | (1) Rust toolchain alias format changed in Mozilla metadata. (2) Non-canonical `version_display.txt` broke Mozilla Remote Settings list matching. (3) `7z u` kept stale equal-size `camoufox.exe` until atomic ZIP rewrite. (4) Firefox 161 removed socket process, breaking proxied WebRTC UDP until parent-IPC broker port + security review fixes (endpoint pinning, sender context auth, loopback route probe, Windows SOCKS TCP bind). | Windows: 1048/1048 Grade A, 46/46 WebRTC, all security guards. Linux: 93/93 applicable patch guards, live `camoufox fetch` E2E. | First full fork baseline; keep warm Docker container (`32 GiB` RAM, `CARGO_BUILD_JOBS=2`) and use `ci.fork_upgrade` for `162.0`. |
-| *(next)* | `161.0` -> `162.0` (`beta.36`) | *TBD* | *TBD* | *TBD* | Dry-run `ci.fork_upgrade` end-to-end and note which steps still require manual glue. |
+| 2026-12-08 | `161.0` -> `162.0` (`beta.36`) | 3 rebased (`72` total; `70/72` applied cleanly) | (1) Firefox 162 upstreamed Playwright's `mEvaluatingScriptCount` fix (`ScriptLoader.h/.cpp` hunks dropped from `0-playwright.patch`) and added `command` to `SynthesizeMouseEventData` (`Window.webidl`, `nsContentUtils.cpp`). (2) Linux `--preflight` caught Firefox 162 splitting `WorkerFontVisibilityProvider` out of `WorkerPrivate` (`anti-font-fingerprinting.patch` updated). (3) Recursive `*.orig` cleanup broke vendored Rust `.cargo-checksum.json` (`Cargo.toml.orig`); restored from tarball and documented. (4) Stock Firefox 162 removed `contentaccessible=yes` from 5 packages including `chrome://global/content/` (`contentaccessible-parity.py` `LIVE_PROBES` updated). | Windows: 1048/1048 Grade A, 46/46 WebRTC, all security/idle guards. Linux: `version-pin`, `tracking-protection-lists`, `certificate-revocations`, `contentaccessible-parity`, `worker-config-reads` (467M reads), `stock-parity-probes`, `context-lists-across-processes`, live `camoufox fetch` E2E. | Much smoother (~15 min rebase + unattended builds); added `ci.fork_upgrade audit-patches`, `refresh-manifest`, and LF normalization in `bump --pin`. |
+| *(next)* | `162.0` -> `163.0` (`beta.37`) | *TBD* | *TBD* | *TBD* | Run `ci.fork_upgrade check`, `bump --pin`, `refresh-manifest`, `audit-patches`, then Linux+Windows `--preflight`. |

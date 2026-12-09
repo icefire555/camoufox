@@ -71,11 +71,12 @@ UNREACHABLE_DIFFERENCES = {
         "at line 7, before the patched class",
 }
 
-# Loaded from a page and asserted against stock Firefox 152.0.4. Each entry is
+# Loaded from a page and asserted against stock Firefox 162.0 (which removed
+# contentaccessible=yes from chrome://global/content/). Each entry is
 # (url, must_load). Regenerate by running the same probe against a stock build.
 LIVE_PROBES = [
-    ("chrome://global/content/aboutSupport.js", True),
-    ("chrome://global/content/crashes.js", True),
+    ("chrome://global/content/aboutSupport.js", False),
+    ("chrome://global/content/crashes.js", False),
     ("chrome://browser/content/browser-init.js", True),
     ("chrome://browser/content/browser-development-helpers.js", False),
     ("chrome://browser/content/does-not-exist-control.js", False),

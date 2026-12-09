@@ -7,6 +7,8 @@ browser/scripts/:
 
     python3 -m ci.fork_upgrade check
     python3 -m ci.fork_upgrade bump 162.0 [--release beta.36] [--pin]
+    python3 -m ci.fork_upgrade refresh-manifest [--version 162.0]
+    python3 -m ci.fork_upgrade audit-patches --source browser/camoufox-162.0-beta.36
     python3 -m ci.fork_upgrade verify-package --zip <archive.zip> --staged <dir>
     python3 -m ci.fork_upgrade stamp --tag v162.0-beta.36 [--manifest out/manifest.json]
     python3 -m ci.fork_upgrade release-plan --tag v162.0-beta.36 --dist browser/dist
@@ -18,11 +20,15 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from ._util import BROWSER_ROOT, REPO_ROOT, die, http_json, parse_version, read_upstream_sh
 from .browser_inputs import source_digest
@@ -34,6 +40,75 @@ DEFAULT_FORK_NAME = "Icefire"
 
 _RELEASE_RE = re.compile(r"^([a-z]+)\.(\d+)$")
 _TAG_RE = re.compile(r"^v(?P<version>\d+\.\d+(?:\.\d+)?)-(?P<build>[a-z]+\.\d+)$")
+_PATCH_PATH_RE = re.compile(r"^(?:diff --git a/|--- a/|\+\+\+ b/)(\S+)", re.M)
+
+
+def normalize_lf(path: Path) -> None:
+    """Rewrite a UTF-8 text file with LF line endings if it contains CRLF."""
+    data = path.read_bytes()
+    if b"\r\n" in data:
+        path.write_bytes(data.replace(b"\r\n", b"\n"))
+
+
+def patch_touched_paths(patches: Sequence[Path]) -> List[str]:
+    """Collect every repo-relative Firefox path referenced across `patches`."""
+    paths = {
+        name
+        for patch in patches
+        for name in _PATCH_PATH_RE.findall(patch.read_text(encoding="utf-8"))
+        if name != "/dev/null"
+    }
+    return sorted(paths)
+
+
+def audit_patches(
+    source_dir: Path,
+    patches_dir: Path,
+    *,
+    patch_exe: str = "patch",
+) -> Tuple[List[str], List[Tuple[int, str, List[str]]]]:
+    """Non-destructively test-apply every patch in order against `source_dir`.
+
+    Copies only the files referenced by patches into a temporary directory so
+    `source_dir` is never mutated. Returns (clean_names, failures) where each
+    failure is (1-based index, relative_patch_name, list_of_rej_paths).
+    """
+    if not source_dir.is_dir():
+        raise ValueError(f"source directory not found: {source_dir}")
+    patches = sorted(patches_dir.rglob("*.patch"), key=lambda p: p.name)
+    if not patches:
+        raise ValueError(f"no .patch files found under {patches_dir}")
+
+    paths = patch_touched_paths(patches)
+    clean: List[str] = []
+    failed: List[Tuple[int, str, List[str]]] = []
+
+    with tempfile.TemporaryDirectory(prefix="camoufox-audit-") as tmp:
+        work = Path(tmp)
+        for rel in paths:
+            src = source_dir / rel
+            if src.is_file():
+                dst = work / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+
+        for idx, patch_file in enumerate(patches, 1):
+            rel_name = patch_file.relative_to(patches_dir).as_posix()
+            res = subprocess.run(
+                [patch_exe, "--batch", "--forward", "--binary", "-l", "-p1", "-i", str(patch_file)],
+                cwd=work,
+                capture_output=True,
+                text=True,
+            )
+            rejs = sorted(r.relative_to(work).as_posix() for r in work.rglob("*.rej"))
+            if res.returncode == 0 and not rejs:
+                clean.append(rel_name)
+            else:
+                failed.append((idx, rel_name, rejs))
+                for leftover in list(work.rglob("*.rej")) + list(work.rglob("*.orig")):
+                    leftover.unlink()
+
+    return clean, failed
 
 
 def classify_update(current: str, latest: str) -> str:
@@ -195,7 +270,46 @@ def cmd_bump(args: argparse.Namespace) -> int:
             proc = subprocess.run(cmd, cwd=BROWSER_ROOT)
             if proc.returncode != 0:
                 die(f"{script} pin exited {proc.returncode}")
+        for json_file in (BROWSER_ROOT / "scripts" / "data").glob("*.json"):
+            normalize_lf(json_file)
     return 0
+
+
+def cmd_refresh_manifest(args: argparse.Namespace) -> int:
+    up = read_upstream_sh()
+    version = args.version or up["version"]
+    url = f"https://archive.mozilla.org/pub/firefox/releases/{version}/linux-x86_64/en-US/firefox-{version}.tar.xz"
+    print(f"Fetching stock Firefox {version} from {url}...")
+    with tempfile.TemporaryDirectory(prefix="stock-ff-") as tmp:
+        archive_path = Path(tmp) / f"firefox-{version}.tar.xz"
+        req = urllib.request.Request(url, headers={"User-Agent": "camoufox-harness"})
+        with urllib.request.urlopen(req, timeout=180) as resp, archive_path.open("wb") as out:  # noqa: S310
+            shutil.copyfileobj(resp, out)
+        with tarfile.open(archive_path, "r:xz") as tf:
+            tf.extractall(tmp, filter="data")
+        proc = subprocess.run(
+            [sys.executable, "scripts/gen-contentaccessible-manifest.py", str(Path(tmp) / "firefox")],
+            cwd=BROWSER_ROOT,
+        )
+        if proc.returncode != 0:
+            die(f"gen-contentaccessible-manifest.py exited {proc.returncode}")
+    normalize_lf(BROWSER_ROOT / "scripts" / "data" / "contentaccessible-manifest.json")
+    return 0
+
+
+def cmd_audit_patches(args: argparse.Namespace) -> int:
+    up = read_upstream_sh()
+    source_dir = Path(args.source) if args.source else BROWSER_ROOT / f"camoufox-{up['version']}-{up['release']}"
+    patches_dir = Path(args.patches) if args.patches else BROWSER_ROOT / "patches"
+    try:
+        clean, failed = audit_patches(source_dir, patches_dir)
+    except (ValueError, FileNotFoundError) as err:
+        die(str(err))
+    total = len(clean) + len(failed)
+    print(f"Total patches: {total} | Clean: {len(clean)} | Failed: {len(failed)}")
+    for idx, name, rejs in failed:
+        print(f"  [{idx:02d}] {name} -> {rejs}")
+    return 1 if failed else 0
 
 
 def cmd_verify_package(args: argparse.Namespace) -> int:
@@ -271,6 +385,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bump.add_argument("--release", help="Package release label, e.g. beta.36 (defaults to current + 1).")
     p_bump.add_argument("--pin", action="store_true", help="Also run pgo.py pin and remote_settings.py pin.")
     p_bump.set_defaults(fn=cmd_bump)
+
+    p_man = sub.add_parser("refresh-manifest", help="Download stock Linux Firefox and refresh contentaccessible-manifest.json.")
+    p_man.add_argument("--version", help="Firefox version (defaults to browser/upstream.sh).")
+    p_man.set_defaults(fn=cmd_refresh_manifest)
+
+    p_audit = sub.add_parser("audit-patches", help="Non-destructively test-apply all patches and report rejects.")
+    p_audit.add_argument("--source", help="Unpatched Firefox source directory (defaults to browser/camoufox-<ver>-<rel>).")
+    p_audit.add_argument("--patches", help="Patches directory (defaults to browser/patches).")
+    p_audit.set_defaults(fn=cmd_audit_patches)
 
     p_ver = sub.add_parser("verify-package", help="Verify packaged ZIP binaries match compiled/staged build outputs.")
     p_ver.add_argument("--zip", required=True, help="Path to packaged camoufox-*.zip.")

@@ -75,3 +75,21 @@ def test_verify_package_binaries_accepts_matching_and_rejects_stale(tmp_path, la
 
     with pytest.raises(ValueError, match="stale or mismatched"):
         fork_upgrade.verify_package_binaries(stale_zip, staged)
+
+
+def test_normalize_lf_and_patch_touched_paths(tmp_path):
+    f = tmp_path / "data.json"
+    f.write_bytes(b"{\r\n  \"a\": 1\r\n}\r\n")
+    fork_upgrade.normalize_lf(f)
+    assert f.read_bytes() == b'{\n  "a": 1\n}\n'
+
+    p = tmp_path / "sample.patch"
+    p.write_text(
+        "diff --git a/dom/a.cpp b/dom/a.cpp\n"
+        "--- a/dom/a.cpp\n"
+        "+++ b/dom/a.cpp\n"
+        "--- /dev/null\n"
+        "+++ b/dom/new.cpp\n",
+        encoding="utf-8",
+    )
+    assert fork_upgrade.patch_touched_paths([p]) == ["dom/a.cpp", "dom/new.cpp"]

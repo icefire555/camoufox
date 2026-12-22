@@ -13,12 +13,13 @@ and [`browser/patches/patch-dependencies.md`](../browser/patches/patch-dependenc
 
 ## Automation vs. Manual Effort Map
 
-| Phase | Point release (e.g. `161.0` -> `161.0.1`) | Major release (e.g. `161.0` -> `162.0`) | Automated today? |
+| Phase | Point release (e.g. `162.0` -> `162.0.1`) | Major release (e.g. `161.0` -> `162.0`) | Automated today? |
 |---|---|---|---|
+| 0. Triage upstream fixes (`daijro/camoucat` & `camoucore`) | ~5 min | ~10–15 min | **Discovery automated** (`python3 -m ci.fork_upgrade upstream-check`); selection is manual |
 | 1. Check Mozilla release & advisories | ~1 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade check`) |
 | 2. Bump `upstream.sh` + PGO + Remote Settings pins | ~2 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade bump ... --pin`) |
 | 3. Refresh `contentaccessible-manifest.json` | ~2 min | ~2 min | **Yes** (`python3 -m ci.fork_upgrade refresh-manifest`) |
-| 4. Apply all 72 patches & resolve rejects | Usually **0 rejects** | Typically **2-15 patches** (line/API churn; occasionally subsystem changes) | Fast non-destructive audit automated (`audit-patches`); conflict porting is manual/agent-assisted |
+| 4. Apply all patches & resolve rejects | Usually **0 rejects** | Typically **2-15 patches** (line/API churn; occasionally subsystem changes) | Audit + pristine check automated (`audit-patches`, `verify-pristine`); conflict porting is manual/agent-assisted |
 | 5. Fast C++ compile check (`--preflight`) | ~2–5 min | ~2–10 min | **Yes** (`python3 -m ci.run_build --target ... --preflight`) |
 | 6. Full PGO+LTO build & package (Linux + Windows) | ~20–40 min/target | ~30–45 min/target | **Yes** (`ci.run_build` inside reusable Linux build container) |
 | 7. Binary hash & runtime verification | ~5–10 min | ~10–15 min | **Yes** (`verify-package`, `run_build_tester`, `run_patch_guards`) |
@@ -26,11 +27,22 @@ and [`browser/patches/patch-dependencies.md`](../browser/patches/patch-dependenc
 
 **Rule of thumb:**
 - **Skip non-security point releases** if a major release is only days away (check `NEXT_RELEASE_DATE` from `ci.fork_upgrade check` and [Mozilla Security Advisories](https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/)).
-- **Always take major releases** (monthly MFSA security batches) and any point release that carries an MFSA advisory.
+- **Always take major releases** (monthly MFSA security batches) and any point release that carries an MFSA advisory (e.g. `162.0.1` / MFSA 2026-142).
 
 ---
 
 ## Step-by-Step Upgrade Checklist
+
+### 0. Triage upstream changes (optional cherry-picks)
+
+Upstream `daijro/camoufox` was renamed to **`daijro/camoucat`** (while `CamouBrowser/camoucore` added `camoucat`, Camoucat Pro/CamouLink cloud clients, and BrowserForge 2). **Never blind-merge `upstream/main`**; instead inspect recent upstream commits and selectively port only valuable fixes:
+
+```bash
+python3 -m ci.fork_upgrade upstream-check --limit 20
+```
+
+- **Keep/port:** stealth & anti-detect fixes, memory/stability fixes, Juggler fixes, uBlock Origin / `camoufox.cfg` stock parity improvements, and small `camoucore` bug fixes.
+- **Skip/exclude:** `camoucat` branding renames, anti-bot telemetry changes, `Camoucat Pro` / `CamouLink` cloud code, upstream CI/Sundial churn, and already-upstreamed Firefox 159 backports.
 
 ### 1. Check what is new (read-only)
 
@@ -48,7 +60,7 @@ python3 -m ci.fork_upgrade bump <firefox-version> --pin
 
 This updates `browser/upstream.sh` (incrementing `beta.N`), fetches the official Mozilla PGO profile pins (`browser/scripts/data/pgo-profiles.json`), and refreshes the full signed Mozilla Remote Settings v2 snapshot (`browser/additions/services/settings/dumps/main/`).
 
-Also refresh stock Firefox content-accessible resource parity metadata inside the Linux build container:
+Also refresh stock Firefox content-accessible resource parity metadata inside the Linux build container (even for point releases, because `contentaccessible-parity.py` asserts exact `firefox_version`):
 
 ```bash
 python3 -m ci.fork_upgrade refresh-manifest
@@ -56,7 +68,7 @@ python3 -m ci.fork_upgrade refresh-manifest
 
 ### 3. Rebase patches inside the Linux build container
 
-Use a resource-bounded Linux container (32 GiB RAM, `CARGO_BUILD_JOBS=2`, persistent `/build` volume and `/root/.mozbuild` toolchain cache) so toolchains and `ccache` stay warm across upgrades:
+Use a resource-bounded Linux container (32 GiB RAM, `CARGO_BUILD_JOBS=2`, persistent `/build` volume and `/root/.mozbuild` toolchain cache) so toolchains and `ccache` stay warm across upgrades (**point-release fast path:** keeping the container warm reuses Rust/clang/VS toolchains and `ccache` so point updates typically have zero patch rejects and skip cold bootstrap):
 
 1. Fetch and extract fresh Firefox source with `make setup-minimal` (from `browser/`), then run a non-destructive 2-second patch audit before mutating the tree:
    ```bash
@@ -64,7 +76,12 @@ Use a resource-bounded Linux container (32 GiB RAM, `CARGO_BUILD_JOBS=2`, persis
    ```
 2. Fix broken patches one at a time using [`patch-upgrading-guide.md`](patch-upgrading-guide.md). **Never hand-edit `.patch` hunks** - edit the tree and regenerate with `make diff` (or `git diff --no-index` against exact pre-patch baselines).
 3. **Never delete `*.orig` recursively across the Firefox tree**: vendored Rust crates under `third_party/rust/` ship `Cargo.toml.orig` files that Cargo validates against `.cargo-checksum.json`. Delete only specific `.rej`/`.orig` files next to files you patched.
-4. Verify the entire patch stack applies cleanly to pristine upstream files with zero rejects and zero drift.
+4. Verify the entire patch stack applies cleanly to pristine upstream files with zero rejects and zero drift:
+   ```bash
+   python3 -m ci.fork_upgrade verify-pristine \
+     --tarball browser/firefox-<ver>.source.tar.xz \
+     --source browser/camoufox-<ver>-<rel>
+   ```
 
 ### 4. Run real compile preflight *before* a full link
 
@@ -115,29 +132,31 @@ Run against the **exact extracted package** (with `CAMOUFOX_DEFAULTS` pointed at
    - `browser/tests/playwright/patches/firefox-version-pin.py` (exact engine/worker/HTTP UA parity)
    - `browser/tests/playwright/patches/no-background-traffic.py` (only allowed Mozilla security hosts)
    - `browser/tests/playwright/patches/webrtc-socks5-udp.py` (all 46 checks: SOCKS5 UDP relay, endpoint-pinned hostname consent, TURN-over-TCP, same-page loopback, capture leak protection)
-3. **Full Linux patch-guard sweep (major bumps):**
-   ```bash
-   python3 -m ci.run_patch_guards --binary <camoufox-bin> --group spoofing
-   python3 -m ci.run_patch_guards --binary <camoufox-bin> --group automation
-   python3 -m ci.run_patch_guards --binary <camoufox-bin> --group parity
-   ```
-   Also run `stock-gpu-parity.py` on major bumps to check if Firefox exposed new WebGL extensions.
+3. **Linux targeted & proxy verification (every release) + full guard sweep (major bumps):**
+   In a clean Linux container, run:
+   - `firefox-version-pin.py`, `tracking-protection-lists.py`, `certificate-revocations.py`, `contentaccessible-parity.py`, `worker-config-reads.py`, `stock-parity-probes.py`, `context-lists-across-processes.py`, `webrtc-socks5-udp.py`, plus guards for any newly ported patches.
+   - On major bumps, run the full groups:
+     ```bash
+     python3 -m ci.run_patch_guards --binary <camoufox-bin> --group spoofing
+     python3 -m ci.run_patch_guards --binary <camoufox-bin> --group automation
+     python3 -m ci.run_patch_guards --binary <camoufox-bin> --group parity
+     ```
+     and `stock-gpu-parity.py` to check if Firefox exposed new WebGL extensions.
 4. **Unit tests:**
    ```bash
    python3 -m pytest ci/tests/test_pgo.py ci/tests/test_rust_pin.py ci/tests/test_release.py ci/tests/test_check_no_driver.py ci/tests/test_fork_upgrade.py -q
    ```
 
-### 7. Generate `manifest.json`, publish GitHub Release, and stamp pins
+### 7. Stamp pins, commit, publish GitHub Release, and verify `camoufox fetch`
 
-1. Commit the upgraded browser patches/pins first so `manifest.json` records the real commit SHA.
-2. Generate `manifest.json` and print the verified SHA-256 digests + `gh release create` command:
+1. Update `camoufox_pin/browser-pin.json` and `npm/camoufox_pin/browser-pin.json` (`ci.fork_upgrade stamp --tag v<ver>-<rel>`), update `README.md`, `ci/tests/test_release.py`, and this difficulty log, then **commit and push first** so `manifest.json` records the exact pushed commit SHA (`HEAD`).
+2. Generate `manifest.json` from `HEAD` and print the verified SHA-256 digests + `gh release create` command:
    ```bash
    python3 -m ci.fork_upgrade stamp --tag v<ver>-<rel> --manifest /tmp/manifest.json
    python3 -m ci.fork_upgrade release-plan --tag v<ver>-<rel> --dist browser/dist
    ```
 3. Publish the **non-prerelease** GitHub Release on `icefire555/camoufox` (with `manifest.json`, Linux ZIP, and Windows ZIP) so `camoufox fetch` works non-interactively in Docker/CI.
-4. Update the expected pin tag in `ci/tests/test_release.py`, commit the stamped `camoufox_pin/browser-pin.json` + `npm/camoufox_pin/browser-pin.json`, and push.
-5. **Live end-to-end check:** In a clean venv (`XDG_CACHE_HOME` in a temp dir), `pip install` from both forks and run `camoufox fetch` to confirm it downloads and SHA-256-verifies the new release from `icefire555/camoufox`.
+4. **Live end-to-end check:** In a clean venv (`XDG_CACHE_HOME` in a temp dir), `pip install` from both forks and run `camoufox fetch` to confirm it downloads and SHA-256-verifies the new release from `icefire555/camoufox`. Update and smoke-test the local Windows `.venv` too.
 
 ---
 
@@ -173,4 +192,5 @@ Track every upgrade here to measure friction and decide what to automate next.
 |---|---|---|---|---|---|
 | 2026-11-30 / 2026-12-01 | `159.0` -> `161.0` (`beta.35`) | 15 rebased + 2 new (`70 -> 72` total) | (1) Rust toolchain alias format changed in Mozilla metadata. (2) Non-canonical `version_display.txt` broke Mozilla Remote Settings list matching. (3) `7z u` kept stale equal-size `camoufox.exe` until atomic ZIP rewrite. (4) Firefox 161 removed socket process, breaking proxied WebRTC UDP until parent-IPC broker port + security review fixes (endpoint pinning, sender context auth, loopback route probe, Windows SOCKS TCP bind). | Windows: 1048/1048 Grade A, 46/46 WebRTC, all security guards. Linux: 93/93 applicable patch guards, live `camoufox fetch` E2E. | First full fork baseline; keep warm Docker container (`32 GiB` RAM, `CARGO_BUILD_JOBS=2`) and use `ci.fork_upgrade` for `162.0`. |
 | 2026-12-08 | `161.0` -> `162.0` (`beta.36`) | 3 rebased (`72` total; `70/72` applied cleanly) | (1) Firefox 162 upstreamed Playwright's `mEvaluatingScriptCount` fix (`ScriptLoader.h/.cpp` hunks dropped from `0-playwright.patch`) and added `command` to `SynthesizeMouseEventData` (`Window.webidl`, `nsContentUtils.cpp`). (2) Linux `--preflight` caught Firefox 162 splitting `WorkerFontVisibilityProvider` out of `WorkerPrivate` (`anti-font-fingerprinting.patch` updated). (3) Recursive `*.orig` cleanup broke vendored Rust `.cargo-checksum.json` (`Cargo.toml.orig`); restored from tarball and documented. (4) Stock Firefox 162 removed `contentaccessible=yes` from 5 packages including `chrome://global/content/` (`contentaccessible-parity.py` `LIVE_PROBES` updated). | Windows: 1048/1048 Grade A, 46/46 WebRTC, all security/idle guards. Linux: `version-pin`, `tracking-protection-lists`, `certificate-revocations`, `contentaccessible-parity`, `worker-config-reads` (467M reads), `stock-parity-probes`, `context-lists-across-processes`, live `camoufox fetch` E2E. | Much smoother (~15 min rebase + unattended builds); added `ci.fork_upgrade audit-patches`, `refresh-manifest`, and LF normalization in `bump --pin`. |
-| *(next)* | `162.0` -> `163.0` (`beta.37`) | *TBD* | *TBD* | *TBD* | Run `ci.fork_upgrade check`, `bump --pin`, `refresh-manifest`, `audit-patches`, then Linux+Windows `--preflight`. |
+| 2026-12-21 | `162.0` -> `162.0.2` (`beta.37`) + Tier 1 upstream cherry-picks | 6 new + 4 regenerated (`78` total) | (1) Mozilla shipped `162.0.2` same day (on top of `162.0.1`/MFSA 2026-142) and disabled `dom.fetch.streaming_upload` (Bug 2106544), so `camoufox.cfg` kept stock `false`. (2) Firefox 162 `VideoFrame::Resource` refactor required porting `webcodecs-canvas-protection.patch` onto `ValidateImage` + `Resource`; `idle-window-trim.patch` switched `MakeUnique` -> `std::make_unique` for 162.0.2 `WebRenderAPI.cpp`. (3) `#1191` (`GetSpoofedOS() == None` stock-only bundled fonts on Windows) omits bundled macOS fonts on bare per-context launches (`build_tester` 1045/1048 Grade A; `macOS Global` 118/118). | Windows: 1045/1048 Grade A, 46/46 WebRTC, security & Tier 1 guards. Linux: all 27 guards pass (`firefox-version-pin`, `tracking-protection-lists`, `certificate-revocations`, `contentaccessible-parity`, `webrtc-socks5-udp`, `video-frame-canvas-protection`, `timezone-local-time`, `extension-startup-gc`, `idle-window-trim`, `context-font-local-routes`, etc.). | Added `upstream-check` and `verify-pristine` to `ci/fork_upgrade.py`. |
+| *(next)* | `162.0.2` -> `163.0` (`beta.38`) | *TBD* | *TBD* | *TBD* | Run `ci.fork_upgrade upstream-check`, `check`, `bump --pin`, `refresh-manifest`, `audit-patches`, `verify-pristine`, then Linux+Windows `--preflight`. |

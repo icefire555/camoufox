@@ -1,5 +1,8 @@
 """browser/scripts/preflight.py: which objects hold the sources a patch or an addition touches."""
 
+import os
+import runpy
+import shutil
 import sys
 
 from ci._util import BROWSER_ROOT
@@ -56,4 +59,18 @@ def test_an_object_from_an_earlier_run_is_compiled_again(tmp_path):
     _write(directory / "Stale.o", "left by an earlier run\n")
     compile_objects({directory: {"Stale.o", "New.o"}}, tmp_path)
     assert (directory / "Stale.o").read_text() == "compiled\n"
+    assert (directory / "New.o").read_text() == "compiled\n"
+
+
+def test_preflight_prefers_gmake_even_in_a_path_with_spaces(tmp_path, monkeypatch):
+    tools = tmp_path / "GNU make"
+    tools.mkdir()
+    (tools / "gmake").symlink_to(shutil.which("gmake") or shutil.which("make"))
+    (tools / "make").symlink_to(shutil.which("false"))
+    monkeypatch.setenv("PATH", str(tools), prepend=os.pathsep)
+    preflight = runpy.run_module("preflight")
+
+    directory = tmp_path / "gfx"
+    _write(directory / "Makefile", "%.o:\n\techo compiled > $@\n")
+    preflight["compile_objects"]({directory: {"New.o"}}, tmp_path)
     assert (directory / "New.o").read_text() == "compiled\n"

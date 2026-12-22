@@ -22,7 +22,7 @@
 
 ## Local security build
 
-This branch targets Firefox **162.0**, enables Mozilla blocked-URI checks,
+This branch targets Firefox **162.0.2**, enables Mozilla blocked-URI checks,
 and permits live Remote Settings security updates.
 Mozilla telemetry remains disabled. The paired local camoucore branch removes
 Camoufox's anti-bot telemetry integration rather than merely opting out.
@@ -30,11 +30,11 @@ Security-list updates intentionally contact Mozilla; this is not a zero-network
 browser. **Google Safe Browsing phishing, malware and download checks are off.**
 Firefox disables Google's threat updates without a build-time Google Safe
 Browsing API key, so this keyless build does not claim that protection.
-Both Firefox version fields stay `162.0`; the Camoufox beta label is package-only
+Both Firefox version fields stay `162.0.2`; the Camoufox beta label is package-only
 because Mozilla also uses the display version to select protection lists.
 
 Install both paired Python packages directly from the forks and fetch the
-published `v162.0-beta.36` Linux/Windows x86_64 browser release:
+published `v162.0.2-beta.37` Linux/Windows x86_64 browser release:
 
 ```powershell
 python -m venv .venv
@@ -50,7 +50,7 @@ python -m venv .venv
 ```
 
 The wrapper pins both the unpublished local driver version `0.6.3b161`
-(`0.6.3-beta.161` on npm) and the `icefire555/camoufox` `v162.0-beta.36` browser
+(`0.6.3-beta.161` on npm) and the `icefire555/camoufox` `v162.0.2-beta.37` browser
 release (`camoufox_pin/browser-pin.json`), so `camoufox fetch` downloads only
 the fork's verified Linux or Windows x86_64 release and never silently falls
 back to upstream `0.6.3` or upstream browser binaries. For npm, install, build
@@ -582,6 +582,7 @@ claims the host's OS. Details are in
 | Driver calls define no interfaces on the page's window | `isolated-world-global-order` patch |
 | A SOCKS5 proxy with a username and password works, for the launch and per context: the launcher hands the credentials to Juggler, which Playwright alone refuses | Launcher, Juggler |
 | Headless reports a fine pointer, like a desktop | `force-default-pointer` patch |
+| With software rendering, a window that drew nothing for 10 seconds frees its render targets, which its next frame allocates again: about 20 MB for each idle window | `idle-window-trim` patch |
 | `mouse.wheel()` turns notches, as a physical wheel does: 100 px is one notch, each its own event with a native tick | Juggler, `wheel-native-ticks` patch |
 | A press's click count is the identity's OS's, counted from the presses before it; Playwright's `click_count` is ignored. A held key repeats with that OS's delay and interval | Juggler |
 | Juggler's debugger leaves no side effects content can observe | `debugger-invisible-to-content` patch |
@@ -609,6 +610,7 @@ claims the host's OS. Details are in
 |---|---|
 | Load extracted addons without a debug server: `addons=["/path/to/addon"]` | launcher, `camoufox-window-module` patch |
 | uBlock Origin installed by default: each browser release bundles the uBO release pinned in `browser/scripts/data/ubo.json` (`browser/scripts/fetch-ubo.py`), blocking with the default filter lists packaged in it, never downloaded at launch (`exclude_addons=[DefaultAddons.UBO]` to drop it) | packaging (`fetch-ubo.py` freeze_lists), launcher |
+| uBlock Origin's startup garbage collected within seconds instead of about a minute later, in the extension process only: about 220 MB held instead of 480 | `extension-startup-gc` patch |
 | Addons cannot open tabs unless `allow_addon_new_tab=True` | `disable-extension-newtab` patch |
 | Addons run in private browsing | `all-addons-private-mode` patch |
 

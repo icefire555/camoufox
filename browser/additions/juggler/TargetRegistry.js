@@ -36,6 +36,23 @@ const helper = new Helper();
 
 const IDENTITY_NAME = 'JUGGLER ';
 
+// Each page's chrome window outlives its close until a full GC lets the cycle
+// collector free it, and a parent kept busy by a driver rarely runs one: 200
+// closed pages held ~1 GB (#1129). Upstream Juggler minimizes on every tenth
+// context close; counting pages also covers a long-lived context that closes
+// its pages. A minimize takes ~150 ms, hence every tenth and never two at once.
+let closedPageCount = 0;
+let minimizingMemory = false;
+
+function minimizeMemoryEveryTenthPage() {
+  if (++closedPageCount % 10 !== 0 || minimizingMemory)
+    return;
+  minimizingMemory = true;
+  Cc["@mozilla.org/memory-reporter-manager;1"]
+    .getService(Ci.nsIMemoryReporterManager)
+    .minimizeMemoryUsage(() => minimizingMemory = false);
+}
+
 // Camoufox: credentials for a SOCKS5 proxy (RFC 1929). Playwright's server
 // refuses a socks5 proxy that has a username, so the launchers send the proxy
 // without one and hand the credentials to Juggler apart from it:
@@ -152,6 +169,7 @@ const ALL_PERMISSIONS = [
 ];
 
 let globalTabAndWindowActivationChain = Promise.resolve();
+let didCreateFirstPage = false;
 let globalNewPageChain = Promise.resolve();
 
 class DownloadInterceptor {
@@ -263,6 +281,7 @@ export class TargetRegistry {
 
     this._proxiesWithClashingAuthCacheKeys = new Set();
     this._browserProxy = null;
+    this._sharedTrafficContext = null;
     this._launchProxyAuth = readLaunchProxyAuth();
     // A system proxy is not in network.proxy.* either, and a content process
     // cannot ask the OS for it.
@@ -430,6 +449,9 @@ export class TargetRegistry {
     const allProxies = [...this._browserContextIdToBrowserContext.values()].map(bc => bc._proxy).filter(Boolean);
     if (this._browserProxy)
       allProxies.push(this._browserProxy);
+    // A closed context's proxy still carries the browser's own traffic.
+    if (this._sharedTrafficContext?._proxy)
+      allProxies.push(this._sharedTrafficContext._proxy);
     const proxyAuthCacheKeyAndProxy = allProxies.map(proxy => [
       JSON.stringify({
         type: proxy.type,
@@ -473,22 +495,14 @@ export class TargetRegistry {
     let proxyInfo = (browserContext && browserContext._proxy) || this._browserProxy;
     // Camoufox: with proxies on contexts only, the browser's own traffic (the
     // push websocket every context shares, media plugin update checks) went
-    // out direct, from this machine's address. It takes the newest proxied
-    // context's proxy instead. A page's own request keeps its context's choice.
+    // out direct, from this machine's address. It takes the first proxied
+    // context's proxy instead, for the browser's life, so it never moves as
+    // contexts open and close. A page's own request keeps its context's choice.
     if (!proxyInfo && !belongsToPage(loadInfo))
-      proxyInfo = this._newestContextProxy();
+      proxyInfo = this._sharedTrafficContext?._proxy || null;
     if (!proxyInfo || proxyInfo.bypass.some(domainSuffix => channel.URI.host.endsWith(domainSuffix)))
       return null;
     return proxyInfo;
-  }
-
-  _newestContextProxy() {
-    let newest = null;
-    for (const browserContext of this._browserContextIdToBrowserContext.values()) {
-      if (browserContext._proxy)
-        newest = browserContext._proxy;
-    }
-    return newest;
   }
 
   defaultContext() {
@@ -518,6 +532,11 @@ export class TargetRegistry {
   }
 
   async newPage({browserContextId}) {
+    // Only the browser's first page cannot open beside another
+    // (https://github.com/microsoft/playwright/issues/34586). Chaining every
+    // page let one that never opened block all the others (#1175).
+    if (didCreateFirstPage)
+      return this._newPageInternal({browserContextId});
     const result = globalNewPageChain.then(() => this._newPageInternal({browserContextId}));
     globalNewPageChain = result.catch(error => { /* swallow errors to keep chain running */ });
     return result;
@@ -525,6 +544,9 @@ export class TargetRegistry {
 
   async _newPageInternal({browserContextId}) {
     const browserContext = this.browserContextForId(browserContextId);
+    const contextClosed = () => new Error('Failed to open a page: its browser context was closed while it opened');
+    if (!browserContext || browserContext.closing)
+      throw contextClosed();
     const features = "chrome,dialog=no,all";
     // See _callWithURIToLoad in browser.js for the structure of window.arguments
     // window.arguments[1]: unused (bug 871161)
@@ -564,14 +586,34 @@ export class TargetRegistry {
     const browser = window.gBrowser.browsers[0];
     let target = this._browserToTarget.get(browser);
     while (!target) {
-      await helper.awaitEvent(this, TargetRegistry.Events.TargetCreated);
+      // A tab that opens after its context is destroyed never gets a target.
+      let removeListener;
+      const created = new Promise(resolve => {
+        removeListener = helper.on(this, TargetRegistry.Events.TargetCreated, resolve);
+      });
+      await Promise.race([created, browserContext.destroyed]);
+      removeListener();
       target = this._browserToTarget.get(browser);
+      if (!target && browserContext.closing) {
+        window.close();
+        throw contextClosed();
+      }
+    }
+    didCreateFirstPage = true;
+    if (browserContext.closing) {
+      // Created after destroy() listed the pages to close, it would keep
+      // destroy() waiting.
+      if (!target._tab.closing)
+        target.close();
+      throw contextClosed();
     }
     browser.focus();
     if (browserContext.crossProcessCookie.settings.timezoneId) {
-      if (await target.hasFailedToOverrideTimezone())
+      if (await Promise.race([target.hasFailedToOverrideTimezone(), browserContext.destroyed]) && !browserContext.closing)
         throw new Error('Failed to override timezone');
     }
+    if (browserContext.closing)
+      throw contextClosed();
     return target.id();
   }
 
@@ -1211,10 +1253,11 @@ export class PageTarget {
 
       // drawSnapshot rejects with NS_ERROR_LOSS_OF_SIGNIFICANT_DATA while a
       // navigation is in flight. Drop that frame rather than ending the video.
+      // No rect: the visible viewport. A rect is of the document, so one at
+      // the origin draws the top of the page however far it has scrolled.
       let snapshot;
       try {
-        snapshot = await windowGlobal.drawSnapshot(
-          new DOMRect(0, 0, rect.width, rect.height), scale, 'rgb(255,255,255)');
+        snapshot = await windowGlobal.drawSnapshot(null, scale, 'rgb(255,255,255)');
       } catch (e) {
         return;
       }
@@ -1335,6 +1378,7 @@ export class PageTarget {
         dump(e.message + '\n' + e.stack + '\n');
     }
     this._registry.emit(TargetRegistry.Events.TargetDestroyed, this);
+    minimizeMemoryEveryTenthPage();
   }
 }
 
@@ -1382,6 +1426,8 @@ class BrowserContext {
   constructor(registry, browserContextId, removeOnDetach) {
     this._registry = registry;
     this.browserContextId = browserContextId;
+    this.closing = false;
+    this.destroyed = new Promise(resolve => this._resolveDestroyed = resolve);
     // Default context has userContextId === 0, but we pass undefined to many APIs just in case.
     this.userContextId = 0;
     if (browserContextId !== undefined) {
@@ -1453,6 +1499,7 @@ class BrowserContext {
   }
 
   async destroy() {
+    this.closing = true;
     if (this.userContextId !== 0) {
       setIdentityPublic(this.userContextId, true);
       ContextualIdentityService.remove(this.userContextId);
@@ -1472,12 +1519,15 @@ class BrowserContext {
     this._registry._browserContextIdToBrowserContext.delete(this.browserContextId);
     this._registry._userContextIdToBrowserContext.delete(this.userContextId);
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
+    this._resolveDestroyed();
   }
 
   setProxy(proxy) {
     // Clear AuthCache.
     Services.obs.notifyObservers(null, "net:clear-active-logins");
     this._proxy = withProxyAuth(proxy, this._proxyAuth);
+    if (this._proxy && !this._registry._sharedTrafficContext)
+      this._registry._sharedTrafficContext = this;
     recordProxied(this.userContextId);
     this._registry._updateProxiesWithSameAuthCacheAndDifferentCredentials();
   }

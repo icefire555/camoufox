@@ -11,7 +11,9 @@ is false (freeze_lists). Every launch is a fresh profile, and uBO's own default
 downloads every list from its CDNs within a minute of each launch, which a
 long-lived install does not. A policy cannot set it: any policies.json puts
 Firefox in enterprise mode, which pages and the network can tell (DNS over
-HTTPS stands down, for one).
+HTTPS stands down, for one). A locale's regional list (EasyList Germany for
+de) is not packaged, and uBO would download it before it filters, holding the
+page's requests for up to 30 s, so it selects none (LIST_EDITS).
 
 The release is pinned in data/ubo.json (version, AMO URL, sha256), so a new uBO
 reaches the browser only as a reviewed commit. uBO's code runs in every page
@@ -28,6 +30,18 @@ import argparse, hashlib, io, json, os, shutil, sys, tempfile, time, urllib.requ
 
 # uBO's userSettingsDefault entry, as js/background.js writes it.
 AUTO_UPDATE_DEFAULT = "    autoUpdate: true,\n"
+
+# js/storage.js autoSelectRegionalFilterLists: a first run selects the lists of
+# its locale, every one of which has only remote URLs in uBO's assets.json.
+LIST_EDITS = (
+    (
+        os.path.join("js", "storage.js"),
+        "        if ( this.listMatchesEnvironment(list) ) {\n            selectedListKeys.push(key);\n",
+        "        // camoufox: only a packaged list, which a launch need not download\n"
+        "        const packaged = [ list.contentURL ].flat().some(url => /^https?:/.test(url) === false);\n"
+        "        if ( packaged && this.listMatchesEnvironment(list) ) {\n            selectedListKeys.push(key);\n",
+    ),
+)
 
 AMO_ADDON = "https://addons.mozilla.org/api/v5/addons/addon/ublock-origin/"
 PIN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "ubo.json")
@@ -89,10 +103,22 @@ def pin_from_env():
     return check_pin(json.loads(raw), "CAMOUFOX_UBO")
 
 
+def edit_source(addon_dir, edits, name):
+    """Apply exact source edits to extracted uBO files, failing loudly if moved."""
+    for rel, old, new in edits:
+        path = os.path.join(addon_dir, rel)
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        if source.count(old) != 1:
+            raise SystemExit(f"{path}: expected one {old.strip()!r}; uBO changed, update {name}()")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source.replace(old, new))
+
+
 def freeze_lists(addon_dir):
-    """Make the extracted uBO default to autoUpdate: false. Fails if uBO's
-    source no longer has the one line this edits, rather than shipping a uBO
-    that downloads its lists."""
+    """Make the extracted uBO default to autoUpdate: false and select only
+    packaged lists (LIST_EDITS). Fails if uBO's source no longer has a line
+    this edits, rather than shipping a uBO that downloads its lists."""
     path = os.path.join(addon_dir, "js", "background.js")
     with open(path, encoding="utf-8") as f:
         source = f.read()
@@ -101,6 +127,7 @@ def freeze_lists(addon_dir):
                          "userSettingsDefault; uBO changed, update freeze_lists()")
     with open(path, "w", encoding="utf-8") as f:
         f.write(source.replace(AUTO_UPDATE_DEFAULT, "    autoUpdate: false,\n"))
+    edit_source(addon_dir, LIST_EDITS, "LIST_EDITS")
 
 
 def world_readable(root):

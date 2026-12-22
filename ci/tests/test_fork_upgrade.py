@@ -93,3 +93,66 @@ def test_normalize_lf_and_patch_touched_paths(tmp_path):
         encoding="utf-8",
     )
     assert fork_upgrade.patch_touched_paths([p]) == ["dom/a.cpp", "dom/new.cpp"]
+
+
+def test_parse_upstream_sh_and_summarize_commits():
+    parsed = fork_upgrade.parse_upstream_sh_text("# comment\nversion=159.0\nrelease=beta.51\n")
+    assert parsed == {"version": "159.0", "release": "beta.51"}
+    rows = fork_upgrade.summarize_commit_list(
+        [{"sha": "abcdef123456", "commit": {"message": "Fix bug\n\nBody", "committer": {"date": "2026-12-20T01:02:03Z"}}}]
+    )
+    assert rows == [{"sha": "abcdef1", "date": "2026-12-20", "title": "Fix bug"}]
+
+
+def test_verify_pristine_patches_roundtrip(tmp_path):
+    import shutil
+    import tarfile
+
+    if not shutil.which("patch"):
+        pytest.skip("patch binary required")
+
+    tar_path = tmp_path / "firefox-162.0.1.source.tar"
+    orig_dir = tmp_path / "orig" / "firefox-162.0.1" / "dom"
+    orig_dir.mkdir(parents=True)
+    (orig_dir / "hello.txt").write_text("line1\nline2\n", encoding="utf-8", newline="\n")
+    with tarfile.open(tar_path, "w") as tf:
+        tf.add(tmp_path / "orig" / "firefox-162.0.1", arcname="firefox-162.0.1")
+
+    patches_dir = tmp_path / "patches"
+    patches_dir.mkdir()
+    (patches_dir / "01-test.patch").write_text(
+        "diff --git a/dom/hello.txt b/dom/hello.txt\n"
+        "--- a/dom/hello.txt\n"
+        "+++ b/dom/hello.txt\n"
+        "@@ -1,2 +1,3 @@\n"
+        " line1\n"
+        "+patched\n"
+        " line2\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    build_src = tmp_path / "build"
+    (build_src / "dom").mkdir(parents=True)
+    (build_src / "dom" / "hello.txt").write_text("line1\npatched\nline2\n", encoding="utf-8", newline="\n")
+
+    n_patches, n_paths = fork_upgrade.verify_pristine_patches(
+        tar_path,
+        build_src,
+        patches_dir,
+        additions_dir=tmp_path / "no-additions",
+        settings_dir=tmp_path / "no-settings",
+        version="162.0.1",
+    )
+    assert (n_patches, n_paths) == (1, 1)
+
+    (build_src / "dom" / "hello.txt").write_text("line1\ndrifted\nline2\n", encoding="utf-8", newline="\n")
+    with pytest.raises(ValueError, match="build tree differs"):
+        fork_upgrade.verify_pristine_patches(
+            tar_path,
+            build_src,
+            patches_dir,
+            additions_dir=tmp_path / "no-additions",
+            settings_dir=tmp_path / "no-settings",
+            version="162.0.1",
+        )

@@ -12,12 +12,17 @@ Run:
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 from _mixin import run, temp_cd
+
+# Apple's make 3.81 lacks --output-sync and --eval. Keep the command name
+# so recursive $(MAKE) also works when Homebrew's path contains spaces.
+MAKE = 'gmake' if shutil.which('gmake') else 'make'
 
 SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.m', '.mm', '.S', '.s', '.asm'}
 
@@ -68,7 +73,7 @@ def compile_objects(objects, objdir):
     wrapper = objdir / 'preflight.mk'
     targets = ' '.join(str(n) for n in range(len(rules)))
     wrapper.write_text(f'.PHONY: all {targets}\nall: {targets}\n' + ''.join(rules))
-    run(f'make -f {wrapper} -k -j{os.cpu_count()} --output-sync=target')
+    run(f'{MAKE} -f {wrapper} -k -j{os.cpu_count()} --output-sync=target')
 
 
 if __name__ == '__main__':

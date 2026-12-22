@@ -21,12 +21,22 @@ spec.loader.exec_module(fetch_ubo)
 GUID = "uBlock0@raymondhill.net"
 
 
+# src/js/storage.js autoSelectRegionalFilterLists.
+UBO_STORAGE = (
+    "        if ( this.listMatchesEnvironment(list) ) {\n"
+    "            selectedListKeys.push(key);\n"
+    "            list.off = false;\n"
+    "        }\n"
+)
+
+
 def xpi(version="1.76.0", guid=GUID, extra=()):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("manifest.json", json.dumps(
             {"version": version, "browser_specific_settings": {"gecko": {"id": guid}}}))
         z.writestr("js/background.js", "const userSettingsDefault = {\n    autoUpdate: true,\n};\n")
+        z.writestr("js/storage.js", UBO_STORAGE)
         for name in extra:
             z.writestr(name, "")
     return buf.getvalue()
@@ -176,4 +186,24 @@ def test_a_ubo_whose_default_moved_is_refused(tmp_path):
     (tmp_path / "js").mkdir()
     (tmp_path / "js" / "background.js").write_text("const userSettingsDefault = {};\n")
     with pytest.raises(SystemExit, match="freeze_lists"):
+        fetch_ubo.freeze_lists(str(tmp_path))
+
+
+def test_a_first_run_selects_only_packaged_lists(tmp_path):
+    """uBO selects the regional list of its locale, which it would download at every
+    launch before it filters: a German, French or Spanish identity's frames waited 30 s."""
+    data = xpi()
+    pin = {"version": "1.76.0", "url": "u", "sha256": hashlib.sha256(data).hexdigest()}
+    ubo = tmp_path / "addons" / "UBO"
+    fetch_ubo.extract(data, pin, str(ubo))
+    source = (ubo / "js" / "storage.js").read_text(encoding="utf-8")
+    assert "if ( packaged && this.listMatchesEnvironment(list) ) {" in source
+
+
+def test_a_ubo_whose_regional_selection_moved_is_refused(tmp_path):
+    js = tmp_path / "js"
+    js.mkdir()
+    (js / "background.js").write_text("const userSettingsDefault = {\n    autoUpdate: true,\n};\n")
+    (js / "storage.js").write_text("// moved\n")
+    with pytest.raises(SystemExit, match="LIST_EDITS"):
         fetch_ubo.freeze_lists(str(tmp_path))

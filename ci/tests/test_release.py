@@ -270,11 +270,11 @@ def test_the_pin_and_the_driver_agree_on_its_format(tmp_path):
 
 def test_the_checked_in_wrapper_is_pinned_to_the_fork_release_and_one_exact_camoucore():
     expected = {
-        "tag": "v162.0-beta.36",
+        "tag": "v162.0.2-beta.37",
         "repo": "icefire555/camoufox",
         "repo_name": "Icefire",
-        "version": "162.0",
-        "build": "beta.36",
+        "version": "162.0.2",
+        "build": "beta.37",
     }
     for rel in release.PIN_PATHS:
         assert json.loads((release.REPO_ROOT / rel).read_text()) == expected, f"{rel} should pin the fork browser release"
